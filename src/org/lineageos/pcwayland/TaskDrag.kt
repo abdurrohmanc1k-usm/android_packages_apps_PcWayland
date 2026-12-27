@@ -5,6 +5,7 @@ import org.lineageos.pcwayland.core.Bounds
 import org.lineageos.pcwayland.core.DisplayLayout
 import org.lineageos.pcwayland.core.Landing
 import org.lineageos.pcwayland.core.WindowDrag
+import org.lineageos.pcwayland.core.WindowSnap
 
 /**
  * A window following the pointer after its own title bar asked for it (xdg_toplevel.move, or resize
@@ -12,9 +13,18 @@ import org.lineageos.pcwayland.core.WindowDrag
  *
  * While the button is held the window stays on its display. A move released with the pointer on
  * another display (Android keeps sending the drag there, in this display's coordinates) puts the window
- * on that display, as the shell does for windows with Android's caption.
+ * on that display, as the shell does for windows with Android's caption. A move released at the left or
+ * right edge takes that half of the work area, at the top it maximizes through [onMaximize] (given the
+ * bounds the window had before the drag), as the shell's drag snapping does.
  */
-class TaskDrag(private val task: TaskBounds, private val edges: Int, private val startX: Float, private val startY: Float, density: Float) {
+class TaskDrag(
+    private val task: TaskBounds,
+    private val edges: Int,
+    private val startX: Float,
+    private val startY: Float,
+    private val density: Float,
+    private val onMaximize: (Bounds) -> Unit,
+) {
     private val start = task.current()
     private val display = task.display()
     private val displayId = task.displayId()
@@ -23,6 +33,7 @@ class TaskDrag(private val task: TaskBounds, private val edges: Int, private val
     private var wanted: Landing? = null
     private var sent = Landing(displayId, start)
     private var isSending = false
+    private var afterSending: (() -> Unit)? = null
 
     fun onPointer(x: Float, y: Float) {
         want(onThisDisplay(x, y))
@@ -30,7 +41,20 @@ class TaskDrag(private val task: TaskBounds, private val edges: Int, private val
 
     /** The button went up at ([x], [y]): the last position, maybe on another display. */
     fun onRelease(x: Float, y: Float) {
-        want(onOtherDisplay(x, y) ?: onThisDisplay(x, y))
+        val other = onOtherDisplay(x, y)
+        if (other != null) return want(other)
+        val target = WindowSnap.targetFor(edges, x, y, display, task.stable(), (WindowSnap.EDGE_DP * density).roundToInt())
+        when (target) {
+            null -> want(onThisDisplay(x, y))
+            is WindowSnap.Target.Half -> want(Landing(displayId, target.bounds))
+            WindowSnap.Target.Maximize -> whenIdle { onMaximize(start) }
+        }
+    }
+
+    // The last move must land first: the maximize that follows reads where the task is.
+    private fun whenIdle(action: () -> Unit) {
+        wanted = null
+        if (isSending) afterSending = action else action()
     }
 
     private fun onThisDisplay(x: Float, y: Float) =
@@ -59,7 +83,9 @@ class TaskDrag(private val task: TaskBounds, private val edges: Int, private val
         isSending = true
         task.moveTo(next.bounds, next.displayId) {
             isSending = false
-            sendWanted()
+            val pending = afterSending
+            afterSending = null
+            pending?.invoke() ?: sendWanted()
         }
     }
 

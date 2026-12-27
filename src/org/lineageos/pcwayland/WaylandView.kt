@@ -12,6 +12,7 @@ import android.view.SurfaceView
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import kotlin.math.roundToInt
+import org.lineageos.pcwayland.core.Bounds
 import org.lineageos.pcwayland.core.PointerMapping
 import org.lineageos.pcwayland.core.StylusMapping
 import org.lineageos.pcwayland.core.TextFieldReport
@@ -162,9 +163,9 @@ class WaylandView(context: Context, private val window: Int) : SurfaceView(conte
      * The client's own title bar asked to move or resize the window (xdg_toplevel.move or resize): the
      * task follows the pointer until the button is released. Only while a button is held.
      */
-    fun startDrag(edges: Int, task: TaskBounds) {
+    fun startDrag(edges: Int, task: TaskBounds, onMaximize: (Bounds) -> Unit) {
         if (buttons == 0 && fingers.isEmpty() && !isPenDown) return
-        drag = TaskDrag(task, edges, rawX, rawY, resources.displayMetrics.density)
+        drag = TaskDrag(task, edges, rawX, rawY, resources.displayMetrics.density, onMaximize)
     }
 
     // The client gets no motion while its window moves under the pointer, only the release.

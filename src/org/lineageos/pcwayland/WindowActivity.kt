@@ -179,13 +179,16 @@ open class WindowActivity : Activity() {
 
     /** The client's own title bar moves or resizes the window (xdg_toplevel.move and resize). */
     fun startDrag(edges: Int) {
-        view?.startDrag(edges, task)
+        view?.startDrag(edges, task, ::maximizeFrom)
     }
 
     // A freeform window fills the display but its bars, as the caption's maximize button does.
-    private fun maximize() {
+    private fun maximize() = maximizeFrom(task.current())
+
+    // [before] is what restore goes back to: where the window was, not where a snap drag dropped it.
+    private fun maximizeFrom(before: Bounds) {
         if (!isInMultiWindowMode || task.isMaximized()) return sendStates()
-        boundsBeforeMaximize = task.current()
+        boundsBeforeMaximize = before
         task.moveTo(task.stable(), then = ::sendStates)
     }
 

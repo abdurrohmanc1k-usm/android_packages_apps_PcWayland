@@ -141,6 +141,13 @@ The client's header bar drives the window:
   (`TaskDrag`, bounds from `core/WindowDrag.kt`), one `AppTask.moveTaskTo` at a time, until the button
   is released. The client gets no motion during the drag, only the release. `View.startMovingTask` is a
   stub in this Android (it returns false), and WMShell's own drag path cannot be started by an app.
+- A move released at the left or right edge of the display (the 44dp strip of the WM Shell's
+  `desktop_mode_transition_region_thickness`) takes that half of the work area (the display without the status
+  bar and taskbar); released in the top center fifth (`desktop_mode_fullscreen_region_scale`, as tall as the
+  status bar) it maximizes through the same path as the client's maximize request, so the client hears the
+  state and a restore goes back to where the window was before the drag. This is what the shell's own drag
+  snapping does for windows with Android's caption, which `moveTaskTo` skips. A resize never snaps; the
+  decision is `core/WindowSnap.kt`.
 - With several displays the window stays on its display while the button is held. Android keeps sending
   a drag that crossed onto another display to the window, in its own display's coordinates; a move
   released there puts the task on the display under the pointer (`moveTaskTo` with that display), placed

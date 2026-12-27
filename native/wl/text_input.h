@@ -2,7 +2,7 @@
 // the keyboard focus; the enabled text input of the focused surface is reported to the scene (its kind,
 // its surrounding text, its cursor rectangle in window pixels), and what the input method does comes
 // back as one batch of preedit, commit, delete and action events closed by done. One text input is
-// served at a time: an enable while another is enabled is ignored, as the protocol asks.
+// served at a time (an input method on the seat, when there is one, takes the field instead of Android: wl/input_method.cc): an enable while another is enabled is ignored, as the protocol asks.
 #pragma once
 
 #include <wayland-server-core.h>
@@ -47,6 +47,11 @@ public:
     // From Android: dropped unless [window] has the enabled text input.
     void sendEdit(WindowId window, const ImeEdit& edit);
 
+    // A Wayland input method (wl/input_method.cc) appeared or went away: the enabled field moves between it and
+    // Android's keyboard. What the input method commits is applied like what Android's does.
+    void onInputMethodChanged();
+    void applyInputMethodEdit(const ImeEdit& edit) { sendEdit(window_, edit); }
+
     // Bookkeeping for bound resources (Binding is one zwp_text_input_v3).
     struct Binding;
     void addBinding(Binding* binding);
@@ -57,6 +62,7 @@ public:
 private:
     void enter(Binding& binding);
     void report(const TextInputFields& fields, bool isNewField = false);
+    void reportToAndroid(const TextInputFields& fields, bool isNewField);
     std::optional<Rect> cursorInWindow(const TextInputFields& fields) const;
 
     Seat& seat_;

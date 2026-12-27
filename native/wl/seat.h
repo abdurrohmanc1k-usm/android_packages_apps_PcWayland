@@ -2,7 +2,7 @@
 // MotionEvents and KeyEvents. Also zwp_relative_pointer_manager_v1 1 and zwp_pointer_constraints_v1 1
 // (locked pointers become Android pointer capture), wp_cursor_shape_manager_v1 2, cursor surfaces
 // (wl_pointer.set_cursor to PointerIcon) and xdg_popup grabs. Touchpad gestures are wl/gestures.cc, pens
-// wl/tablet.cc, text input (Android's input method) wl/text_input.cc; the clipboard is wl/selection.cc.
+// wl/tablet.cc, text input (Android's input method) wl/text_input.cc, Wayland input methods wl/input_method.cc, virtual keyboards wl/virtual_keyboard.cc; the clipboard is wl/selection.cc.
 #pragma once
 
 #include <wayland-server-core.h>
@@ -32,6 +32,7 @@ class PointerConstraint;
 class Gestures;
 class Tablet;
 class TextInput;
+class InputMethod;
 
 class Seat {
 public:
@@ -59,6 +60,16 @@ public:
     void injectKey(const std::string& container, uint64_t source, uint32_t evdevCode, bool isPressed);
     void injectKeysym(const std::string& container, uint64_t source, uint32_t keysym, bool isPressed);
     void releaseInjected(uint64_t source);
+
+    // Virtual keyboards (wl/virtual_keyboard.cc): keys and modifiers with the keymap [owner] set ([fd], [size]) go to
+    // the focused client, which gets that keymap first; the next physical key (or the end of the keyboard that
+    // set it) brings the seat's own keymap back.
+    void virtualKeymapChanged(const void* owner, int fd, uint32_t size);
+    void virtualKey(const void* owner, int fd, uint32_t size, uint32_t timeMs, uint32_t evdevCode, uint32_t state);
+    void virtualModifiers(const void* owner, int fd, uint32_t size, uint32_t depressed, uint32_t latched,
+                          uint32_t locked, uint32_t group);
+    void releaseVirtualKeyboard(const void* owner);
+    void restoreKeymap();
 
     // Touch screen fingers ([id] is Android's pointer id). A finger on a client that bound no wl_touch
     // moves the pointer and holds the left button instead (one finger at a time). [touchFrame] ends the
@@ -101,6 +112,11 @@ public:
     Gestures& gestures() const { return *gestures_; }
     Tablet& tablet() const { return *tablet_; }
     TextInput& textInput() const { return *textInput_; }
+    InputMethod& inputMethod() const { return *inputMethod_; }
+    // The seat's keymap (a sealed file) and its modifiers (depressed, latched, locked, group).
+    int keymapFd() const { return keymapFd_; }
+    uint32_t keymapSize() const { return keymapSize_; }
+    const uint32_t* modifiers() const { return mods_; }
     uint32_t capabilities() const;
 
     // The surface under (x, y) logical of the window, coordinates local to it.
@@ -141,6 +157,7 @@ private:
     void sendModifiers(wl_client* client);
     void updateKeyboardFocus();
     void setKeyboardSurface(Surface* surface);
+    void useVirtualKeymap(const void* owner, int fd, uint32_t size);
     void updateConstraint();
     void unlockWindow();
     bool hasTouch(wl_client* client) const;
@@ -187,6 +204,7 @@ private:
     int keymapFd_ = -1;
     uint32_t keymapSize_ = 0;
     uint32_t mods_[4] = {0, 0, 0, 0};
+    const void* keymapOwner_ = nullptr;  // the virtual keyboard whose keymap the clients hold (none: the seat's)
 
     bool hasTouchScreen_ = false;
     std::vector<TouchPoint> touchPoints_;
@@ -195,6 +213,7 @@ private:
     std::unique_ptr<Gestures> gestures_;
     std::unique_ptr<Tablet> tablet_;
     std::unique_ptr<TextInput> textInput_;
+    std::unique_ptr<InputMethod> inputMethod_;
 };
 
 }  // namespace pcwl

@@ -19,7 +19,9 @@
 #include "wl/server.h"
 #include "wl/surface.h"
 #include "wl/tablet.h"
+#include "wl/input_method.h"
 #include "wl/text_input.h"
+#include "wl/virtual_keyboard.h"
 #include "wl/xdg.h"
 
 namespace pcwl {
@@ -317,6 +319,8 @@ Seat::Seat(Server& server) : server_(server) {
     gestures_ = std::make_unique<Gestures>(*this);
     tablet_ = std::make_unique<Tablet>(*this);
     textInput_ = std::make_unique<TextInput>(*this);
+    inputMethod_ = std::make_unique<InputMethod>(*this);
+    registerVirtualKeyboard(*this);
 }
 
 Seat::~Seat() {
@@ -439,10 +443,12 @@ bool Seat::setKeymap(const std::string& text) {
     xkbState_ = xkb_state_new(keymap);
     keymapFd_ = fd;
     keymapSize_ = size;
+    keymapOwner_ = nullptr;
     std::fill(std::begin(mods_), std::end(mods_), 0);
     for (wl_resource* r : keyboards_) {
         wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, keymapFd_, keymapSize_);
     }
+    if (inputMethod_) inputMethod_->onKeymapChanged();
     return true;
 }
 
@@ -644,10 +650,56 @@ void Seat::key(WindowId id, uint32_t evdevCode, bool isPressed, uint32_t timeMs)
     bool modsChanged = std::memcmp(mods, mods_, sizeof mods) != 0;
     std::memcpy(mods_, mods, sizeof mods);
     if (!keyboardFocus_ || keyboardWindow_ != id) return;
-    uint32_t serial = server_.nextSerial();
     uint32_t state = isPressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED;
+    // An input method that grabbed the keyboard gets the keys instead of the app.
+    if (inputMethod_->sendGrabKey(timeMs, evdevCode, state, modsChanged)) return;
+    restoreKeymap();
+    uint32_t serial = server_.nextSerial();
     forKeyboards(keyboardFocus_->client(), [&](wl_resource* r) { wl_keyboard_send_key(r, serial, timeMs, evdevCode, state); });
     if (modsChanged) sendModifiers(keyboardFocus_->client());
+}
+
+// ---- virtual keyboards ----
+
+// The focused client holds [owner]'s keymap from now on.
+void Seat::useVirtualKeymap(const void* owner, int fd, uint32_t size) {
+    if (keymapOwner_ == owner) return;
+    keymapOwner_ = owner;
+    for (wl_resource* r : keyboards_) wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+}
+
+void Seat::virtualKeymapChanged(const void* owner, int fd, uint32_t size) {
+    if (keymapOwner_ != owner) return;
+    for (wl_resource* r : keyboards_) wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+}
+
+void Seat::virtualKey(const void* owner, int fd, uint32_t size, uint32_t timeMs, uint32_t evdevCode, uint32_t state) {
+    if (!keyboardFocus_) return;
+    useVirtualKeymap(owner, fd, size);
+    uint32_t serial = server_.nextSerial();
+    forKeyboards(keyboardFocus_->client(), [&](wl_resource* r) { wl_keyboard_send_key(r, serial, timeMs, evdevCode, state); });
+}
+
+void Seat::virtualModifiers(const void* owner, int fd, uint32_t size, uint32_t depressed, uint32_t latched,
+                            uint32_t locked, uint32_t group) {
+    if (!keyboardFocus_) return;
+    useVirtualKeymap(owner, fd, size);
+    uint32_t serial = server_.nextSerial();
+    forKeyboards(keyboardFocus_->client(), [&](wl_resource* r) {
+        wl_keyboard_send_modifiers(r, serial, depressed, latched, locked, group);
+    });
+}
+
+void Seat::releaseVirtualKeyboard(const void* owner) {
+    if (keymapOwner_ == owner) restoreKeymap();
+}
+
+// The clients get the seat's keymap and modifiers back after a virtual keyboard's.
+void Seat::restoreKeymap() {
+    if (!keymapOwner_) return;
+    keymapOwner_ = nullptr;
+    for (wl_resource* r : keyboards_) wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, keymapFd_, keymapSize_);
+    if (keyboardFocus_) sendModifiers(keyboardFocus_->client());
 }
 
 namespace {

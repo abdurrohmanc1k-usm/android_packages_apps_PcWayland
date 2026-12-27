@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "text-input-unstable-v3-server-protocol.h"
+#include "wl/input_method.h"
 #include "wl/seat.h"
 #include "wl/server.h"
 #include "wl/surface.h"
@@ -181,7 +182,7 @@ void TextInput::onCommitted(Binding& binding, bool isChanged) {
 }
 
 void TextInput::onInputPanel(Binding& binding, bool isShown) {
-    if (!focus_ || binding.entered != focus_) return;
+    if (!focus_ || binding.entered != focus_ || seat_.inputMethod().isAvailable()) return;
     seat_.server().scene().onInputPanel(window_, isShown);
 }
 
@@ -198,7 +199,21 @@ std::optional<Rect> TextInput::cursorInWindow(const TextInputFields& fields) con
                 toPixels(r.w, density), toPixels(r.h, density)};
 }
 
+void TextInput::onInputMethodChanged() {
+    if (!active_) return;
+    const TextInputFields& fields = active_->state.current();
+    if (!seat_.inputMethod().isAvailable()) return reportToAndroid(fields, true);
+    reportToAndroid(TextInputFields{}, false);
+    seat_.inputMethod().onField(focus_, window_, fields, true);
+}
+
+// The input method of the seat serves the field when there is one, Android's keyboard otherwise.
 void TextInput::report(const TextInputFields& fields, bool isNewField) {
+    if (!seat_.inputMethod().isAvailable()) return reportToAndroid(fields, isNewField);
+    seat_.inputMethod().onField(focus_, window_, fields, isNewField);
+}
+
+void TextInput::reportToAndroid(const TextInputFields& fields, bool isNewField) {
     TextInputReport out;
     out.isEnabled = fields.isEnabled;
     out.hint = fields.hint;

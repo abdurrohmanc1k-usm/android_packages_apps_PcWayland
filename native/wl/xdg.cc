@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 
+#include "wl/input_method.h"
 #include "wl/outputs.h"
 #include "wl/seat.h"
 #include "wl/server.h"
@@ -26,6 +27,7 @@ namespace {
 constexpr uint32_t kWmBaseVersion = 6;
 constexpr uint32_t kDecorationVersion = 1;
 constexpr int32_t kPopupZ = 1000;
+constexpr int32_t kInputPopupZ = 1100;  // above every xdg popup
 
 // ---- xdg_positioner ----
 
@@ -162,6 +164,8 @@ namespace {
 
 struct TreeBuilder {
     std::vector<TreeEntry>& entries;
+    const InputMethod& inputMethod;
+    Size windowSize;
 
     void add(Surface* s, NodeId parent, int32_t x, int32_t y, int32_t windowX, int32_t windowY,
              int32_t z, bool isVisible, XdgPopup* popup) {
@@ -177,6 +181,16 @@ struct TreeBuilder {
                 windowY + child->y(), i - selfIndex, childrenVisible, nullptr);
         }
         addPopups(s, windowX, windowY, childrenVisible);
+        addInputPopups(*s, windowX, windowY, childrenVisible);
+    }
+
+    // The candidate window of an input method: above the xdg popups, next to the text cursor of [s].
+    void addInputPopups(Surface& s, int32_t windowX, int32_t windowY, bool isVisible) {
+        int32_t z = kInputPopupZ;
+        for (const InputPopupPlacement& placed : inputMethod.placePopups(s, windowSize, windowX, windowY)) {
+            add(placed.surface, s.id(), placed.x, placed.y, windowX + placed.x, windowY + placed.y, z++,
+                isVisible && placed.isVisible, nullptr);
+        }
     }
 
     void addPopups(Surface* s, int32_t windowX, int32_t windowY, bool isVisible) {
@@ -203,7 +217,7 @@ std::vector<TreeEntry> Window::tree() const {
     Surface* root = surface();
     if (!root) return entries;
     Rect geometry = toplevel_.xdg()->geometry();
-    TreeBuilder{entries}.add(root, 0, -geometry.x, -geometry.y, -geometry.x, -geometry.y, 0,
+    TreeBuilder{entries, server_.seat().inputMethod(), logicalSize()}.add(root, 0, -geometry.x, -geometry.y, -geometry.x, -geometry.y, 0,
                              isMapped(), nullptr);
     return entries;
 }

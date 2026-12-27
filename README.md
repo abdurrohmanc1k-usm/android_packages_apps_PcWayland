@@ -268,6 +268,32 @@ to window pixels) goes to `updateCursorAnchorInfo`, which places the candidates 
 floating keyboard. `show_input_panel` and `hide_input_panel` show and hide the keyboard. A disable hides it
 after 150 ms, so moving from one field to the next keeps it up. One text input is served at a time.
 
+**Wayland input methods** (`zwp_input_method_manager_v2` 1 and `zwp_virtual_keyboard_manager_v1` 1,
+`native/wl/input_method.cc`, `native/wl/virtual_keyboard.cc`): an input method running inside the container
+(Fcitx5, IBus' Wayland frontend) can serve the Linux apps instead of Android's keyboard. Only one input
+method client is served at a time; a second one gets `unavailable`. While one is bound, the enabled text input
+of the focused surface goes to it (`activate`, `surrounding_text`, `text_change_cause`, `content_type`, `done`,
+then `deactivate` on disable or focus loss) and its `commit_string`, `set_preedit_string` and
+`delete_surrounding_text`, closed by `commit`, come back to the app as the text-input events and `done`.
+`WaylandIme` and the on-screen keyboard are not used for that field (no `TextInputReport`, `show_input_panel`
+is ignored); when the input method client goes away, the field moves back to Android's keyboard. With no input
+method client nothing changes. `grab_keyboard`: while the input method holds the grab, the seat's keys (with the
+keymap, the repeat info and the modifiers) go to it and not to the app. Keys it does not compose come back
+through a `zwp_virtual_keyboard_v1`: the focused client gets the keyboard's own keymap first (Fcitx5 sends
+one), then the key and modifier events; the next physical key restores the seat's keymap. Any client may create
+a virtual keyboard (the apps of a container are one trust domain), and keys it holds are released when it is
+destroyed. `get_input_popup_surface`: the candidate window is a node of the focused window's tree, above the xdg
+popups, just below the text cursor (above it when it would leave the window, kept inside it sideways), with
+`text_input_rectangle` telling the input method where the text is; it shows only while the input method is
+active, never takes the keyboard focus and is hit like any other popup.
+
+To use Fcitx5 in a container: install `fcitx5` with the engines you need (`fcitx5-mozc`, `fcitx5-chinese-addons`,
+`fcitx5-hangul`...), leave `GTK_IM_MODULE` and `XMODIFIERS` unset and let apps use text-input v3 (GTK 4 does by
+itself; GTK 3 with `GTK_IM_MODULE=wayland`; Qt 6 with `QT_IM_MODULE=wayland` or unset; Chromium and Electron with
+`--enable-wayland-ime --wayland-text-input-version=3`), set `WAYLAND_DISPLAY` to the compositor's socket (as for
+any Wayland app) and start it with `fcitx5 -d`; its Wayland input method frontend binds `zwp_input_method_v2`.
+Stopping Fcitx5 gives the text fields back to Android's keyboard.
+
 ### Launcher entries
 
 Android's launcher lists activities, and an app cannot add activities at run time (activity-aliases are
@@ -780,18 +806,20 @@ and tries again every 5 s.
 | zwp_pointer_gestures_v1 (swipe, pinch, hold) | 3 |
 | zwp_tablet_manager_v2 (a tablet, pen and eraser, while Android has a stylus; no pad) | 1 |
 | zwp_text_input_manager_v3 (Android's input method; submit action, input panel) | 2 |
+| zwp_input_method_manager_v2 (a Wayland input method such as Fcitx5: popup surface, keyboard grab) | 1 |
+| zwp_virtual_keyboard_manager_v1 (keys with a keymap of their own, as Fcitx5 forwards them) | 1 |
 | xdg_activation_v1 (raises the window's task) | 1 |
 | pc_tray_manager_v1 (ours, for pc-tray) | 1 |
 
-The XML files are in `protocol/` (wayland-protocols 1.50, see `protocol/SOURCE`; `pc-tray-v1.xml` is
-ours); the core protocol comes from `external/wayland`.
+The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for the input method and virtual keyboard, see
+`protocol/SOURCE`; `pc-tray-v1.xml` is ours); the core protocol comes from `external/wayland`.
 
 ## Code
 
 | Path | What |
 | --- | --- |
 | `native/core` | Plain C++: regions, xdg configure/ack rules, popup positioning, scale math, keymap text, text-input state, formats and modifiers, minigbm handle, dmabuf checks, shm copy damage, cursor pixels, socket, task queue |
-| `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, seat (pointer, keyboard, touch), pointer gestures, tablets, text input, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
+| `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
 | `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
 | `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastStopReceiver`, `IconBitmaps` |
@@ -849,7 +877,7 @@ dmabufs it passes on (`fd use` on `hal_graphics_allocator`, read and map of the 
 Clean places to add them:
 
 - **Older text input**: `zwp_text_input_v1` (Chromium and Electron without `--wayland-text-input-version=3`)
-  and `zwp_input_method_v2`; preedit hints and the language event of text-input v3 2; the cursor rectangle
+  and the old `zwp_input_method_v1`; preedit hints and the language event of text-input v3 2; the cursor rectangle
   is applied at the text input's commit, not at the next `wl_surface.commit`.
 - **Per-app volume**: each container is one Android stream; its apps mix in its PipeWire.
 - Touch shape and orientation (`wl_touch` 6), pinch rotation, tablet pads, `zwp_confined_pointer_v1` activation,

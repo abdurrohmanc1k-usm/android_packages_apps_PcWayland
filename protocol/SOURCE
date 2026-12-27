@@ -5,3 +5,4 @@ so the compositor generates its own code from these files with external/wayland'
 The core protocol (wayland.xml) comes from external/wayland itself.
 tablet-unstable-v2.xml (pens) and pointer-gestures-unstable-v1.xml (version 3, with hold; the tree's copy is version 2) are offered as globals.
 text-input-unstable-v3.xml (version 2: the submit action and show/hide_input_panel) is offered as a global: Android's input method types into Linux apps.
+input-method-unstable-v2.xml and virtual-keyboard-unstable-v1.xml are copied unchanged from wlroots 0.18.2 (protocol/, https://gitlab.freedesktop.org/wlroots/wlroots, MIT license; wayland-protocols does not ship them). They are offered as globals: a Wayland input method (Fcitx5) serves the Linux apps and types through a virtual keyboard.

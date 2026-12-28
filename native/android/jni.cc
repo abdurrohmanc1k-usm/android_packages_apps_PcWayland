@@ -529,6 +529,10 @@ void nativeSetWindowDisplay(JNIEnv*, jclass, jint window, jint display) {
     post([=](Server& server, Presenter&) { server.setWindowDisplay(WindowId(window), DisplayId(display)); });
 }
 
+void nativeSetAlwaysServerSide(JNIEnv*, jclass, jboolean isAlwaysServerSide) {
+    post([=](Server& server, Presenter&) { server.setAlwaysServerSide(isAlwaysServerSide); });
+}
+
 void nativeSetDensity(JNIEnv*, jclass, jfloat density) {
     post([=](Server& server, Presenter&) { server.setDensity(density); });
 }
@@ -705,6 +709,7 @@ const JNINativeMethod kMethods[] = {
     {"nativeSetDisplay", "(IIIFIIIII)V", reinterpret_cast<void*>(nativeSetDisplay)},
     {"nativeRemoveDisplay", "(I)V", reinterpret_cast<void*>(nativeRemoveDisplay)},
     {"nativeSetWindowDisplay", "(II)V", reinterpret_cast<void*>(nativeSetWindowDisplay)},
+    {"nativeSetAlwaysServerSide", "(Z)V", reinterpret_cast<void*>(nativeSetAlwaysServerSide)},
     {"nativeTrayAction", "(III)V", reinterpret_cast<void*>(nativeTrayAction)},
     {"nativeSetClip", "(I[B)V", reinterpret_cast<void*>(nativeSetClip)},
     {"nativeTouch", "(IIIFFJ)V", reinterpret_cast<void*>(nativeTouch)},

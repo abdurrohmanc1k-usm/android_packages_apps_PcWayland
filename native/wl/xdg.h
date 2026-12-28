@@ -149,7 +149,8 @@ public:
     // zxdg_toplevel_decoration_v1.set_mode/unset_mode: what the client prefers.
     void setWantsClientSide(bool wantsClientSide) { wantsClientSide_ = wantsClientSide; }
     // Draws its own title bar: no decoration object (GTK4 and libadwaita bind none), or it asked for
-    // client_side (Electron and Chromium without a system frame). Fixed once mapped.
+    // client_side (Electron and Chromium without a system frame). Never with Server::isAlwaysServerSide.
+    // Fixed once mapped.
     bool isSelfDecorated() const;
     void onXdgSurfaceDestroyed();
 

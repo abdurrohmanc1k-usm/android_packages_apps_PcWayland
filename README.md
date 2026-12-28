@@ -899,6 +899,10 @@ Clean places to add them:
   is not offered: GTK 3 announces it only when a window is realized and drops it with the surface when the
   window is hidden, so a window shown again would come back with no title bar at all. GTK 3 apps keep
   drawing their own, as self-decorated windows.
+- Android title bar for every window: `Settings.Secure pc_linux_android_title_bar` set to 1 (default 0) answers every
+  decoration request with server-side and opens every new window with Android's caption (`TitleBarSync`,
+  `Server::setAlwaysServerSide`). It gives back drag to snap from the title bar. An app that cannot drop its own title
+  bar (GTK) shows both.
 - xdg-open: programs that open links through GIO (`gtk_show_uri`, `g_app_info_launch_default_for_uri`)
   find the bundle's `capivaos-android.desktop` for http, https and mailto (`XDG_DATA_DIRS`); files of a type no
   Linux app takes reach Android only through the portal's `OpenURI` or `xdg-open`.

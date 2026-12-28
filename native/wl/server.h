@@ -110,6 +110,10 @@ public:
         for (auto& entry : windows_) fn(*entry.second);
     }
     void setKeymap(const std::vector<KeyLevels>& keys);
+    // Android draws every window's title bar, also when the client asks for client_side or has no
+    // decoration object. For the windows mapped from now on.
+    void setAlwaysServerSide(bool isAlwaysServerSide) { isAlwaysServerSide_ = isAlwaysServerSide; }
+    bool isAlwaysServerSide() const { return isAlwaysServerSide_; }
 
     // From the presenter.
     void onFrameLatched(uint64_t frameId, uint32_t timeMs);
@@ -147,6 +151,7 @@ private:
     std::unique_ptr<Dnd> dnd_;
     std::map<WindowId, Window*> windows_;
     std::map<std::string, KeyGrabs> keyGrabs_;
+    bool isAlwaysServerSide_ = false;
     std::vector<WindowId> presentQueue_;
     std::map<uint64_t, std::unique_ptr<PendingFrame>> frames_;
     std::vector<Surface*> surfaces_;

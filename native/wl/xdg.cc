@@ -620,6 +620,7 @@ void XdgToplevel::sendConfigureEvent(const Configure& configure) {
 
 bool XdgToplevel::isSelfDecorated() const {
     if (window_ && window_->hasAnnounced) return window_->isSelfDecorated;
+    if (xdg_ && xdg_->server().isAlwaysServerSide()) return false;
     return !decoration_ || wantsClientSide_;
 }
 
@@ -782,7 +783,8 @@ void XdgPopup::dismiss() {
 namespace {
 
 // The client's preference wins until the window is shown: Android's caption is drawn for server_side
-// (and for no preference), none for client_side. Once shown, the Activity is chosen and the mode stays.
+// (and for no preference), none for client_side, unless Server::isAlwaysServerSide. Once shown, the
+// Activity is chosen and the mode stays.
 const std::map<uint32_t, bool> kWantsClientSide = {
     {ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE, true},
     {ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE, false},

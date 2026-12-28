@@ -246,6 +246,9 @@ object NativeCompositor {
 
     /** The display [window]'s Activity is on: its wl_output, scale and size follow. */
     @JvmStatic external fun nativeSetWindowDisplay(window: Int, display: Int)
+
+    /** Android draws the title bar of every window opened from now on, whatever its client prefers ([TitleBarSync]). */
+    @JvmStatic external fun nativeSetAlwaysServerSide(isAlwaysServerSide: Boolean)
     @JvmStatic external fun nativeTrayAction(item: Int, action: Int, argument: Int)
     @JvmStatic external fun nativeSetClip(kind: Int, data: ByteArray)
 

@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
 import org.lineageos.pcwayland.core.Bounds
+import org.lineageos.pcwayland.core.ClientDensity
 import org.lineageos.pcwayland.core.DaemonResult
 import org.lineageos.pcwayland.core.DragIcon
 import org.lineageos.pcwayland.core.LaunchDisplays
@@ -270,16 +271,18 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         // A launch from a display wins for a window of its own; a dialog stays with its parent.
         val launchDisplay = if (parent == null) takeLaunchDisplay(record) else null
         val shown = launchDisplay?.let(::contextOn) ?: context
-        val density = shown.resources.displayMetrics.density.toDouble()
+        val density = shown.resources.displayMetrics.density
+        // The caption is Android's, in dp; the client's size is logical, in its own density.
+        val clientDensity = ClientDensity.of(density).toDouble()
         val frame = FRAMES.getValue(record.isSelfDecorated)
         val caption = (frame.captionDp * density).toInt()
         val intent = Intent(context, frame.activity)
             .putExtra(WindowActivity.EXTRA_WINDOW, window)
             .setIdentifier(taskIdentifierOf(record))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
-        parent?.let { return openOver(it, intent, record, density, caption) }
+        parent?.let { return openOver(it, intent, record, clientDensity, caption) }
         val area = TaskBounds.workAreaOf(shown.getSystemService(WindowManager::class.java).maximumWindowMetrics)
-        val b = WindowPlacement.launchBoundsIn(record.width, record.height, density, area, caption)
+        val b = WindowPlacement.launchBoundsIn(record.width, record.height, clientDensity, area, caption)
         val options = ActivityOptions.makeBasic().setLaunchBounds(rectOf(b))
         launchDisplay?.let(options::setLaunchDisplayId)
         context.startActivity(intent, options.toBundle())

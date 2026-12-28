@@ -19,6 +19,7 @@ import android.view.WindowManager
 import org.lineageos.pcwayland.core.AndroidSettings
 import org.lineageos.pcwayland.core.AudioOutFormat
 import org.lineageos.pcwayland.core.Bridge
+import org.lineageos.pcwayland.core.ClientDensity
 import org.lineageos.pcwayland.core.OpenRequest
 
 /**
@@ -53,7 +54,7 @@ class CompositorService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (isServing) NativeCompositor.nativeSetDensity(resources.displayMetrics.density)
+        if (isServing) NativeCompositor.nativeSetDensity(ClientDensity.of(resources.displayMetrics.density))
         settingsSync.onConfigurationChanged()
         app.portal.onConfigurationChanged()
     }
@@ -116,8 +117,9 @@ class CompositorService : Service() {
             if (isServing) return true
             val metrics = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
             val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            val density = ClientDensity.of(context.resources.displayMetrics.density)
             val error = NativeCompositor.nativeStart(
-                SOCKET_ROOT, userId(), context.resources.displayMetrics.density, metrics.width(), metrics.height(),
+                SOCKET_ROOT, userId(), density, metrics.width(), metrics.height(),
                 ((display?.refreshRate ?: 60f) * 1000).toInt(), "", readRepeatRate(context),
                 Settings.Secure.getInt(context.contentResolver, KEY_REPEAT_TIMEOUT, ViewConfiguration.getKeyRepeatTimeout()),
             )

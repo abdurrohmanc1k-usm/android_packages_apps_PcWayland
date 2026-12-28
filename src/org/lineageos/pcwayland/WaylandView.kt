@@ -13,6 +13,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import kotlin.math.roundToInt
 import org.lineageos.pcwayland.core.Bounds
+import org.lineageos.pcwayland.core.ClientDensity
 import org.lineageos.pcwayland.core.PointerMapping
 import org.lineageos.pcwayland.core.StylusMapping
 import org.lineageos.pcwayland.core.TextFieldReport
@@ -135,7 +136,7 @@ class WaylandView(context: Context, private val window: Int) : SurfaceView(conte
             pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
             return
         }
-        val density = context.applicationContext.resources.displayMetrics.density
+        val density = ClientDensity.of(context.applicationContext.resources.displayMetrics.density)
         val image = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
         val shownWidth = (surfaceWidth * density).roundToInt().coerceAtLeast(1)
         val shownHeight = (surfaceHeight * density).roundToInt().coerceAtLeast(1)
@@ -293,7 +294,7 @@ class WaylandView(context: Context, private val window: Int) : SurfaceView(conte
     private fun onFingerScroll(event: MotionEvent): Boolean {
         val ends = event.actionMasked in DRAG_ENDS
         val scrolls = event.actionMasked == MotionEvent.ACTION_MOVE
-        val density = resources.displayMetrics.density
+        val density = ClientDensity.of(resources.displayMetrics.density)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) gestures.holdBegin(event.eventTime)
         if (scrolls) gestures.holdEnd(event.eventTime, isCancelled = true)
         if (ends) gestures.holdEnd(event.eventTime, isCancelled = false)

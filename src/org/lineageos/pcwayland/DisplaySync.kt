@@ -8,6 +8,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.view.WindowManager
 import org.lineageos.pcwayland.core.Bounds
+import org.lineageos.pcwayland.core.ClientDensity
 import kotlin.math.roundToInt
 
 /**
@@ -45,7 +46,7 @@ class DisplaySync(private val context: Context) : DisplayManager.DisplayListener
             val place = places?.get(display.displayId)
             val work = workAreaOf(display)
             NativeCompositor.nativeSetDisplay(
-                display.displayId, metrics.widthPixels, metrics.heightPixels, metrics.density,
+                display.displayId, metrics.widthPixels, metrics.heightPixels, ClientDensity.of(metrics.density),
                 (display.refreshRate * 1000).roundToInt(), place?.left?.roundToInt() ?: 0, place?.top?.roundToInt() ?: 0,
                 work?.let { it.right - it.left } ?: 0, work?.let { it.bottom - it.top } ?: 0,
             )

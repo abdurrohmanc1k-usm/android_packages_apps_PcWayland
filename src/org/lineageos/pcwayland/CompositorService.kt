@@ -1,8 +1,12 @@
 package org.lineageos.pcwayland
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -31,6 +35,7 @@ import org.lineageos.pcwayland.core.OpenRequest
  */
 class CompositorService : Service() {
     private val main = Handler(Looper.getMainLooper())
+    private var isInForeground = false
     private val app get() = application as WaylandApp
     private val shortcutThread = HandlerThread("shortcuts").apply { start() }
     private val shortcutHandler = Handler(shortcutThread.looper)
@@ -40,12 +45,19 @@ class CompositorService : Service() {
     private val displays by lazy { DisplaySync(this) }
     private val titleBars by lazy { TitleBarSync(this, main) }
     private val openRequests by lazy { OpenRequests(this, OpenRequest.fifoPath(SOCKET_ROOT, userId())) }
-    private val bridge by lazy { LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y, app.camera)) }
+    private val bridge by lazy {
+        LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y, app.mpris, app.camera)) {
+            wakeAppWatch()
+        }
+    }
+    private val syncRunnable = Runnable { syncShortcuts() }
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
+        appWatchWaker = { shortcutHandler.removeCallbacks(syncRunnable); shortcutHandler.post(syncRunnable) }
         tryStart()
-        shortcutHandler.post(::syncShortcuts)
+        shortcutHandler.post(syncRunnable)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -60,6 +72,8 @@ class CompositorService : Service() {
     }
 
     override fun onDestroy() {
+        instance = null
+        appWatchWaker = null
         main.removeCallbacksAndMessages(null)
         shortcutHandler.removeCallbacksAndMessages(null)
         shortcutThread.quitSafely()
@@ -71,6 +85,27 @@ class CompositorService : Service() {
         bridge.stop()
         app.keyboards.stop()
         super.onDestroy()
+    }
+
+    // Foreground while a Linux window exists, so Android does not kill the compositor under memory pressure
+    // (every Linux window would close). A system uid may enter the foreground from the background.
+    private fun applyForeground(isForeground: Boolean) {
+        if (isForeground == isInForeground) return
+        isInForeground = isForeground
+        if (isForeground) startInForeground() else stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun startInForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val title = getString(R.string.compositor_channel)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_MIN))
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
     // pc-containerd makes the socket folder when this user's system uid connects: connect, then serve.
@@ -92,19 +127,40 @@ class CompositorService : Service() {
         bridge.start()
     }
 
-    // On the shortcut thread: the next look is scheduled after this one ends, so looks never overlap.
+    // On the shortcut thread: the next look is scheduled after this one ends, so looks never overlap. While no
+    // container runs there is none until wakeAppWatch.
     private fun syncShortcuts() {
-        shortcutHandler.postDelayed(::syncShortcuts, shortcutSync.poll())
+        shortcutSync.poll()?.let { shortcutHandler.postDelayed(syncRunnable, it) }
     }
 
     companion object {
         private const val TAG = "PcWayland"
         private const val SOCKET_ROOT = "/data/misc/pc-wayland"
         private const val RETRY_MS = 5_000L
+        private const val CHANNEL = "compositor"
+        private const val NOTIFICATION_ID = 1
+
+        private var instance: CompositorService? = null
+
+        /** Main thread: the foreground notification shows while a Linux window is open (WindowHub). */
+        fun updateForeground(hasWindows: Boolean) {
+            instance?.applyForeground(hasWindows)
+        }
 
         @Volatile
         var isServing = false
             private set
+
+        @Volatile
+        private var appWatchWaker: (() -> Unit)? = null
+
+        /**
+         * A container may have started (a session said hello on the bridge, or a launch started one): the launcher's
+         * Linux apps are looked at now and followed while a container runs.
+         */
+        fun wakeAppWatch() {
+            appWatchWaker?.invoke()
+        }
 
         fun userId() = Process.myUid() / 100_000
 
@@ -120,15 +176,20 @@ class CompositorService : Service() {
             val density = ClientDensity.of(context.resources.displayMetrics.density)
             val error = NativeCompositor.nativeStart(
                 SOCKET_ROOT, userId(), density, metrics.width(), metrics.height(),
-                ((display?.refreshRate ?: 60f) * 1000).toInt(), "", readRepeatRate(context),
-                Settings.Secure.getInt(context.contentResolver, KEY_REPEAT_TIMEOUT, ViewConfiguration.getKeyRepeatTimeout()),
+                ((display?.refreshRate ?: 60f) * 1000).toInt(), "", readRepeatRate(context), readRepeatDelay(context),
             )
             if (error != null) Log.w(TAG, "compositor: $error")
             isServing = error == null
             return isServing
         }
 
-        // Android's keyboard repeat (Settings > Keyboard), read when the compositor starts.
+        /** Android's keyboard repeat changed (SettingsSync): the clients hear the new rate and delay at once. */
+        fun applyKeyRepeat(context: Context) {
+            if (!isServing) return
+            NativeCompositor.nativeSetKeyRepeat(readRepeatRate(context), readRepeatDelay(context))
+        }
+
+        // Android's keyboard repeat (Settings > Keyboard): when the compositor starts, and on every change.
         private fun readRepeatRate(context: Context): Int {
             val resolver = context.contentResolver
             return AndroidSettings.keyRepeatRateOf(
@@ -137,9 +198,15 @@ class CompositorService : Service() {
             )
         }
 
+        private fun readRepeatDelay(context: Context): Int =
+            Settings.Secure.getInt(context.contentResolver, KEY_REPEAT_TIMEOUT, ViewConfiguration.getKeyRepeatTimeout())
+
         /** Settings.Secure's names (hidden). */
         private const val KEY_REPEAT_ENABLED = "key_repeat_enabled"
         private const val KEY_REPEAT_TIMEOUT = "key_repeat_timeout"
         private const val KEY_REPEAT_DELAY = "key_repeat_delay"
+
+        /** What SettingsSync watches to call [applyKeyRepeat]. */
+        val KEY_REPEAT_SETTINGS = listOf(KEY_REPEAT_ENABLED, KEY_REPEAT_TIMEOUT, KEY_REPEAT_DELAY)
     }
 }

@@ -3,7 +3,8 @@ package org.lineageos.pcwayland.core
 /**
  * The Android settings the containers follow (pc-containerd's `settings`, PROTOCOL.md): the language as glibc
  * names it ("pt_BR"), the time zone's Olson id, dark mode, the accent color ("#rrggbb", Monet's
- * system_accent1_500) and the pointer's size in px for X11 and GTK cursors.
+ * system_accent1_500), the pointer's size in px for X11 and GTK cursors, the font size in percent, the 24-hour
+ * clock, and whether animations run (Remove animations turns them off).
  */
 data class AndroidSettings(
     val locale: String?,
@@ -11,6 +12,9 @@ data class AndroidSettings(
     val isDark: Boolean,
     val accent: String?,
     val cursorSize: Int,
+    val textScale: Int = BASE_TEXT_SCALE,
+    val isClock24h: Boolean = false,
+    val hasAnimations: Boolean = true,
 ) {
     fun toFields(): Map<String, Any?> = listOfNotNull(
         locale?.let { "locale" to it },
@@ -18,11 +22,19 @@ data class AndroidSettings(
         "dark" to isDark,
         accent?.let { "accent" to it },
         "cursor_size" to cursorSize,
+        "text_scale" to textScale,
+        "clock_24h" to isClock24h,
+        "animations" to hasAnimations,
     ).toMap()
 
     companion object {
         /** Linux's default cursor size, for Android's pointer at scale 1. */
         const val BASE_CURSOR_SIZE = 24
+
+        /** The font size in percent at Android's default (Configuration.fontScale 1). */
+        const val BASE_TEXT_SCALE = 100
+        private const val MIN_TEXT_SCALE = 50
+        private const val MAX_TEXT_SCALE = 300
         private const val MIN_CURSOR_SIZE = 8
         private const val MAX_CURSOR_SIZE = 256
         private val LANGUAGE = Regex("[a-z]{2,3}")
@@ -47,6 +59,10 @@ data class AndroidSettings(
             (1000 / delayMs.coerceAtLeast(MIN_REPEAT_DELAY_MS)).takeIf { isEnabled } ?: 0
 
         private const val MIN_REPEAT_DELAY_MS = 10
+
+        /** Android's font size (Configuration.fontScale, 1.15) as the daemon's `text_scale` (115), 50 to 300. */
+        fun textScaleOf(fontScale: Float): Int =
+            Math.round(fontScale * BASE_TEXT_SCALE).coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
 
         /** Android's pointer scale (Settings.System pointer_scale) as a cursor size. */
         fun cursorSizeOf(pointerScale: Float): Int =

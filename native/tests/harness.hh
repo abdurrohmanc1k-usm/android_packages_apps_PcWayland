@@ -35,6 +35,7 @@ struct FakeScene : pcwl::Scene {
     std::vector<std::optional<pcwl::CursorImage>> cursors;
     std::vector<bool> locks;
     bool keepsDmabufs = true;  // like SurfaceFlinger: a dmabuf stays locked until unlockAll()
+    std::optional<pcwl::Rect> popupArea;  // what popupBounds answers: none keeps popups inside the window
     std::vector<pcwl::Buffer*> locked;
 
     void onWindowMapped(pcwl::WindowId id, const pcwl::WindowInfo& info) override { mapped[id] = info; }
@@ -42,6 +43,7 @@ struct FakeScene : pcwl::Scene {
     void onWindowUnmapped(pcwl::WindowId id) override { unmapped.push_back(id); }
     void onWindowRequest(pcwl::WindowId id, pcwl::WindowRequest r) override { requests.push_back({id, r}); }
     void onWindowDrag(pcwl::WindowId id, uint32_t edges) override { drags.push_back({id, edges}); }
+    std::optional<pcwl::Rect> popupBounds(pcwl::WindowId) const override { return popupArea; }
     void present(const pcwl::WindowFrame& frame) override;
     void onCursor(pcwl::WindowId, const std::optional<pcwl::CursorImage>& image) override {
         cursors.push_back(image);

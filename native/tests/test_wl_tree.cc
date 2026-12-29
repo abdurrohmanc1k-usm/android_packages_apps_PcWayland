@@ -172,6 +172,51 @@ static void clickingOutsideAGrabbingPopupDismissesIt() {
     CHECK_EQ(buttons, 2);  // the dismissing click does not reach the window
 }
 
+// With an overlay (the scene's popup area: a 1920x1080 display, the window's content at 100, 50) the menu
+// fits under its anchor past the window's bottom edge, as on a Linux desktop.
+static void aPopupGoesPastTheWindowIntoTheWorkArea() {
+    Fixture f;
+    f.scene.popupArea = pcwl::Rect{-100, -50, 1920, 1080};
+    ClientWindow* popup = f.client.createPopup(f.window, menuPositioner(f.client, 500));
+    xdg_popup_grab(popup->popup, f.client.seat, 0);
+    wl_surface_commit(popup->surface);
+    f.client.roundtrip();
+    CHECK_EQ(popup->configures[0].popupY, 520);
+    popup->ackLast();
+    wl_surface_attach(popup->surface, f.client.createShmBuffer(200, 300), 0, 0);
+    wl_surface_commit(popup->surface);
+    f.client.roundtrip();
+    const pcwl::NodeState* node = nodeAt(f.scene.frames.back(), 1);
+    CHECK(node && node->isPopup && node->windowX == 10 && node->windowY == 520);
+    CHECK(f.scene.frames.back().hasPopupGrab);
+    const pcwl::NodeState* root = nodeAt(f.scene.frames.back(), 0);
+    CHECK(root && !root->isPopup);
+}
+
+// Events forwarded from the overlay come in window coordinates past its edges: they reach the popup there, and
+// the end of the grab shows in the next frame.
+static void aPopupPastTheWindowTakesThePointer() {
+    Fixture f;
+    f.scene.popupArea = pcwl::Rect{-100, -50, 1920, 1080};
+    f.client.pointer();
+    ClientWindow* popup = f.client.createPopup(f.window, menuPositioner(f.client, 500));
+    xdg_popup_grab(popup->popup, f.client.seat, 0);
+    wl_surface_commit(popup->surface);
+    f.client.roundtrip();
+    popup->ackLast();
+    wl_surface_attach(popup->surface, f.client.createShmBuffer(200, 300), 0, 0);
+    wl_surface_commit(popup->surface);
+    f.client.roundtrip();
+    f.server.seat().pointerMotion(f.id, 50, 700, 1);
+    f.client.roundtrip();
+    CHECK(f.client.events.pointerSurface == popup->surface);
+    f.server.seat().pointerMotion(f.id, 1500, 900, 2);
+    f.server.seat().pointerButton(f.id, 0x110, true, 3);
+    f.client.roundtrip();
+    CHECK(popup->isDone);
+    CHECK(!f.scene.frames.back().hasPopupGrab);
+}
+
 int main() {
     RUN(aSynchronizedChildWaitsForItsParent);
     RUN(aDesynchronizedChildShowsAtOnce);
@@ -181,5 +226,7 @@ int main() {
     RUN(aPopupOpensUnderItsAnchor);
     RUN(aPopupAtTheBottomFlipsUpInsideTheWindow);
     RUN(clickingOutsideAGrabbingPopupDismissesIt);
+    RUN(aPopupGoesPastTheWindowIntoTheWorkArea);
+    RUN(aPopupPastTheWindowTakesThePointer);
     return CHECK_DONE();
 }

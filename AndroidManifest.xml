@@ -32,7 +32,19 @@
     <!-- The name servers a launcher entry hands pc-containerd when it starts a container (NetworkInfo). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- The containers' location (LinuxLocation): Android's fixes for a Linux app that asks the Location portal. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- A Linux app's wallpaper, once the person agrees (LinuxPortal). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- CompositorService runs in the foreground (specialUse): without it Android kills it under memory
+         pressure and every Linux window closes. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
     <uses-permission android:name="android.permission.READ_FRAME_BUFFER" />
     <!-- A Linux app's screen cast (ScreenCastSession) mirrors the display into a VirtualDisplay of its own
          (VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR); a system uid of a user other than 0 needs this for it. -->
@@ -42,7 +54,6 @@
          may use it, with Android's indicator. LinuxCameraService stays in the foreground (type camera) meanwhile, so
          a call keeps its picture while its window is behind another app. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
 
     <!-- SystemUI shows the containers' tray icons through TrayService. -->
@@ -391,6 +402,14 @@
             android:theme="@style/Theme.PcWayland.Invisible"
             android:permission="android.permission.ACCESS_SHORTCUTS" />
 
+        <!-- The Details of "<app> closed while opening" (README, "Opening an app"): LaunchNotice's notification. -->
+        <activity
+            android:name=".LaunchErrorActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PcWayland.Invisible" />
+
         <!-- The portal's questions to the person (README, "Portals"): the document picker, a permission,
              the print dialog. LinuxPortal starts it; it ends once answered. -->
         <activity
@@ -400,6 +419,43 @@
             android:taskAffinity=""
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.PcWayland.Invisible" />
+
+        <!-- "Install with Linux" for a .deb, .rpm, .flatpakref or .AppImage opened from Android (README, "Installing
+             packages"): by MIME type, and by the file's extension for senders that give a generic type. -->
+        <activity
+            android:name=".InstallActivity"
+            android:label="@string/install_label"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|colorMode|touchscreen"
+            android:theme="@style/Theme.PcWayland.Invisible">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/vnd.debian.binary-package" />
+                <data android:mimeType="application/x-debian-package" />
+                <data android:mimeType="application/x-rpm" />
+                <data android:mimeType="application/x-redhat-package-manager" />
+                <data android:mimeType="application/vnd.flatpak.ref" />
+                <data android:mimeType="application/vnd.appimage" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.deb" />
+                <data android:pathPattern=".*\\.rpm" />
+                <data android:pathPattern=".*\\.flatpakref" />
+                <data android:pathPattern=".*\\.AppImage" />
+                <data android:pathPattern=".*\\.appimage" />
+            </intent-filter>
+        </activity>
 
         <!-- Opens an Android file with a Linux app (README, "Open with Linux apps"). Files names the app
              (EXTRA_SHORTCUT); Android's chooser reaches it through the aliases below. Never recreated on a
@@ -545,7 +601,12 @@
 
         <service
             android:name=".CompositorService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Wayland compositor serving the Linux windows of the containers" />
+        </service>
 
         <service
             android:name=".LinuxCameraService"
@@ -594,6 +655,16 @@
              ConfigureShortcuts and from a Linux app's "App info". -->
         <activity
             android:name=".LinuxShortcutsActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:theme="@style/Theme.PcWayland.Invisible" />
+
+        <!-- The screen shares Linux apps may repeat without asking, where the person revokes them
+             (ScreenCastGrants): from a Linux app's "App info". -->
+        <activity
+            android:name=".ScreenCastGrantsActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

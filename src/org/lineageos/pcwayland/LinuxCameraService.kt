@@ -51,7 +51,7 @@ class LinuxCameraService : Service() {
     private companion object {
         const val TAG = "PcWayland"
         const val CHANNEL = "camera_active"
-        const val NOTIFICATION_ID = 1
+        const val NOTIFICATION_ID = 2 // CompositorService's foreground notification is 1
         const val ACTION_STOP = "org.lineageos.pcwayland.action.STOP_CAMERA"
     }
 }

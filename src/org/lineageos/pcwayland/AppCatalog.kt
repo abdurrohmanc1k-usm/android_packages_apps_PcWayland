@@ -46,6 +46,9 @@ class AppCatalog(private val context: Context) {
 
     fun bitmapForAppId(appId: String): Bitmap? = AppShortcut.ofAppId(entries(), appId)?.let { bitmapFor(it.id) }
 
+    /** The stored icon of the app whose desktop file names [iconName], or null when none does. */
+    fun bitmapForIconName(iconName: String): Bitmap? = AppShortcut.ofIconName(entries(), iconName)?.let { bitmapFor(it.id) }
+
     /** The Linux app a window of [appId] is, for the launcher: its entry's id, else the app_id itself. */
     fun linuxAppOf(appId: String): String? = AppShortcut.ofAppId(shortcuts(), appId)?.id ?: appId.ifEmpty { null }
 

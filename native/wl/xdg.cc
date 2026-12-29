@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <utility>
 
+#include "wl/idle_inhibit.h"
 #include "wl/input_method.h"
 #include "wl/outputs.h"
 #include "wl/seat.h"
@@ -378,6 +380,7 @@ void XdgSurface::onCommit(Surface& surface) {
              if (s.popup_) s.server_.seat().onPopupUnmapped(*s.popup_);
          }},
     };
+    if (toplevel_) toplevel_->applyIcon();
     kHandlers.at(result.action)(*this);
     if (toplevel_) toplevel_->reportSize();
 }
@@ -425,17 +428,10 @@ struct ToplevelRequests {
     static void setParent(wl_client*, wl_resource* r, wl_resource* parentResource) {
         XdgToplevel* t = self(r);
         if (!t) return;
-        if (t->parent_) wl_list_remove(&t->parentDestroyed_.link);
-        t->parent_ = parentResource ? XdgToplevel::from(parentResource) : nullptr;
-        if (t->parent_) {
-            t->parentDestroyed_.notify = [](wl_listener* l, void*) {
-                XdgToplevel* child = wl_container_of(l, child, parentDestroyed_);
-                wl_list_remove(&child->parentDestroyed_.link);
-                child->parent_ = nullptr;
-            };
-            wl_resource_add_destroy_listener(t->parent_->resource_, &t->parentDestroyed_);
+        XdgToplevel* parent = parentResource ? XdgToplevel::from(parentResource) : nullptr;
+        if (!t->setParentToplevel(parent)) {
+            wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "the parent is the toplevel or its child");
         }
-        t->notifyChanged();
     }
 
     static void setTitle(wl_client*, wl_resource* r, const char* title) {
@@ -563,6 +559,7 @@ XdgToplevel* XdgToplevel::from(wl_resource* resource) {
 void XdgToplevel::onResourceDestroyed(wl_resource* resource) {
     XdgToplevel* toplevel = from(resource);
     if (toplevel->parent_) wl_list_remove(&toplevel->parentDestroyed_.link);
+    if (toplevel->dialog_) wl_resource_set_user_data(toplevel->dialog_, nullptr);
     if (toplevel->decoration_) wl_resource_set_user_data(toplevel->decoration_, nullptr);
     if (toplevel->xdg_) {
         Surface* surface = toplevel->xdg_->surface();
@@ -629,6 +626,7 @@ void XdgToplevel::onMapped() {
     window_->isSelfDecorated = isSelfDecorated();
     window_->hasAnnounced = true;
     xdg_->server().scene().onWindowMapped(window_->id(), window_->info());
+    if (!icon_.isEmpty()) xdg_->server().scene().onWindowIcon(window_->id(), icon_);
     if (!window_->wantsFullscreen) return;
     if (window_->fullscreenDisplay) xdg_->server().scene().onWindowDisplayRequest(window_->id(), *window_->fullscreenDisplay);
     xdg_->server().scene().onWindowRequest(window_->id(), WindowRequest::Fullscreen);
@@ -641,6 +639,7 @@ void XdgToplevel::onUnmapped() {
     window_->hasAnnounced = false;
     window_->isAttached = false;
     xdg_->server().scene().onWindowUnmapped(window_->id());
+    xdg_->server().idleInhibit().onWindowGone(window_->id());
 }
 
 // Only once the client has acked the newest configure and that one carried the window's current size:
@@ -663,6 +662,35 @@ void XdgToplevel::reportSize() {
     w->sizedClientPx = clientPx;
     w->sizedFramePx = framePx;
     xdg_->server().scene().onWindowSized(w->id(), clientPx, framePx);
+}
+
+void XdgToplevel::setIcon(WindowIcon icon) { pendingIcon_ = std::move(icon); }
+
+// Before the window is announced the icon waits for onMapped, which hands it to the scene with the window.
+void XdgToplevel::applyIcon() {
+    if (!pendingIcon_) return;
+    icon_ = std::move(*pendingIcon_);
+    pendingIcon_.reset();
+    if (!window_ || !window_->hasAnnounced) return;
+    xdg_->server().scene().onWindowIcon(window_->id(), icon_);
+}
+
+bool XdgToplevel::setParentToplevel(XdgToplevel* parent) {
+    for (const XdgToplevel* ancestor = parent; ancestor; ancestor = ancestor->parent_) {
+        if (ancestor == this) return false;
+    }
+    if (parent_) wl_list_remove(&parentDestroyed_.link);
+    parent_ = parent;
+    if (parent_) {
+        parentDestroyed_.notify = [](wl_listener* l, void*) {
+            XdgToplevel* child = wl_container_of(l, child, parentDestroyed_);
+            wl_list_remove(&child->parentDestroyed_.link);
+            child->parent_ = nullptr;
+        };
+        wl_resource_add_destroy_listener(parent_->resource_, &parentDestroyed_);
+    }
+    notifyChanged();
+    return true;
 }
 
 void XdgToplevel::notifyChanged() {
@@ -755,11 +783,15 @@ void XdgPopup::onParentGone() {
     parent_ = nullptr;
 }
 
+// The window's content area, or the work area of its display when the scene can show popups outside the window
+// (Scene::popupBounds), moved into the parent's coordinates.
 Rect XdgPopup::boundsInParent() const {
     Window* window = parent_ ? parent_->windowOf() : nullptr;
-    Size size = window ? window->logicalSize() : Size{1 << 15, 1 << 15};
     int32_t x = 0, y = 0;
     offsetOfGeometry(parent_, x, y);
+    std::optional<Rect> area = window ? parent_->server().scene().popupBounds(window->id()) : std::nullopt;
+    if (area) return {area->x - x, area->y - y, area->w, area->h};
+    Size size = window ? window->logicalSize() : Size{1 << 15, 1 << 15};
     return {-x, -y, size.width, size.height};
 }
 
@@ -775,7 +807,10 @@ void XdgPopup::sendConfigureEvent() {
 
 void XdgPopup::dismiss() {
     if (resource_) xdg_popup_send_popup_done(resource_);
-    if (xdg_) xdg_->server().seat().onPopupUnmapped(*this);
+    if (!xdg_) return;
+    xdg_->server().seat().onPopupUnmapped(*this);
+    // The grab is over: the next frame says so, and a popup shown over the display stops taking clicks.
+    if (Window* window = xdg_->windowOf()) xdg_->server().schedulePresent(*window);
 }
 
 // ---- xdg-decoration ----

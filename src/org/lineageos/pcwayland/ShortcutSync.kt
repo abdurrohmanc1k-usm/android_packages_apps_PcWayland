@@ -35,8 +35,8 @@ class ShortcutSync(private val context: Context) {
     /** False when pc-containerd could not be asked. */
     fun run(): Boolean = DaemonConnection.withClient(::syncWith) != null
 
-    /** One look at the containers, publishing what changed; returns the delay before the next look. */
-    fun poll(): Long = watch.nextDelayMs(DaemonConnection.withClient(::syncWith))
+    /** One look at the containers, publishing what changed; returns the delay before the next look, null while none runs. */
+    fun poll(): Long? = watch.nextDelayMs(DaemonConnection.withClient(::syncWith))
 
     // The containers pc-containerd listed, or null when it could not be asked.
     private fun syncWith(client: DaemonClient<FileDescriptor>): List<LinuxContainer>? {

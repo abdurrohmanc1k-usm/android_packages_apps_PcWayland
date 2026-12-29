@@ -14,8 +14,8 @@ import org.lineageos.pcwayland.core.LinuxPackages
  * "App info" of a Linux app (README, "Uninstalling"): Launcher3 opens this instead of PcWayland's own Android
  * app info. Shows the container, the desktop entry and the package with its version (asked from the
  * container's package manager), and opens or uninstalls the app. Global shortcuts of the container's apps, when
- * there are some, open LinuxShortcutsActivity. Once the container was asked about the camera, a button gives it
- * the other answer (LinuxCameraAccess).
+ * there are some, open LinuxShortcutsActivity; the screen shares they may repeat, ScreenCastGrantsActivity. Once the
+ * container was asked about the camera, a button gives it the other answer (LinuxCameraAccess).
  */
 class LinuxAppInfoActivity : Activity() {
     private val waylandApp get() = application as WaylandApp
@@ -48,6 +48,11 @@ class LinuxAppInfoActivity : Activity() {
             setOnClickListener { startActivity(LinuxShortcutsActivity.intentOf(this@LinuxAppInfoActivity, container)) }
         }
         showCamera(findViewById(R.id.camera))
+        findViewById<Button>(R.id.screencasts).apply {
+            val container = entry.app.container
+            visibility = if (waylandApp.portal.castGrants.of(container).isNotEmpty()) View.VISIBLE else View.GONE
+            setOnClickListener { startActivity(ScreenCastGrantsActivity.intentOf(this@LinuxAppInfoActivity, container)) }
+        }
         if (LinuxPackages.canUninstall(entry.app)) loadPackage()
     }
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "primary-selection-unstable-v1-server-protocol.h"
+#include "wl/data_control.h"
 #include "wl/server.h"
 
 namespace pcwl {
@@ -24,9 +25,17 @@ PrimarySelection& primaryOf(wl_resource* r) {
     return *static_cast<PrimarySelection*>(wl_resource_get_user_data(r));
 }
 
-struct SourceData {
+struct SourceData : DataSource {
     PrimarySelection* primary = nullptr;
+    wl_resource* resource = nullptr;
     std::vector<std::string> mimes;
+
+    wl_client* client() const override { return wl_resource_get_client(resource); }
+    const std::vector<std::string>& offered() const override { return mimes; }
+    void requestSend(const char* mime, int fd) override {
+        zwp_primary_selection_source_v1_send_send(resource, mime, fd);
+    }
+    void cancel() override { zwp_primary_selection_source_v1_send_cancelled(resource); }
 };
 
 SourceData& sourceOf(wl_resource* r) { return *static_cast<SourceData*>(wl_resource_get_user_data(r)); }
@@ -34,7 +43,7 @@ SourceData& sourceOf(wl_resource* r) { return *static_cast<SourceData*>(wl_resou
 // The offer remembers the source it was made for: a paste after the selection moved on is dropped.
 struct OfferData {
     PrimarySelection* primary = nullptr;
-    wl_resource* source = nullptr;
+    DataSource* source = nullptr;
 };
 
 OfferData& offerOf(wl_resource* r) { return *static_cast<OfferData*>(wl_resource_get_user_data(r)); }
@@ -57,7 +66,7 @@ const struct zwp_primary_selection_offer_v1_interface kOfferImpl = {offerReceive
 // ---- zwp_primary_selection_device_v1 ----
 
 void deviceSetSelection(wl_client* client, wl_resource* r, wl_resource* source, uint32_t) {
-    primaryOf(r).setSelection(client, source);
+    primaryOf(r).setSelection(client, source ? &sourceOf(source) : nullptr);
 }
 
 const struct zwp_primary_selection_device_v1_interface kDeviceImpl = {deviceSetSelection, destroyRequest};
@@ -67,10 +76,12 @@ const struct zwp_primary_selection_device_v1_interface kDeviceImpl = {deviceSetS
 void managerCreateSource(wl_client* client, wl_resource* r, uint32_t id) {
     wl_resource* resource = createResource(client, &zwp_primary_selection_source_v1_interface, id);
     if (!resource) return;
-    auto* data = new SourceData{&primaryOf(r), {}};
+    auto* data = new SourceData;
+    data->primary = &primaryOf(r);
+    data->resource = resource;
     wl_resource_set_implementation(resource, &kSourceImpl, data, [](wl_resource* source) {
         SourceData* gone = &sourceOf(source);
-        gone->primary->onSourceDestroyed(source);
+        gone->primary->onSourceDestroyed(gone);
         delete gone;
     });
 }
@@ -126,38 +137,41 @@ void PrimarySelection::sendSelectionTo(wl_resource* device) {
     wl_resource_set_implementation(offer, &kOfferImpl, new OfferData{this, source_},
                                    [](wl_resource* r) { delete &offerOf(r); });
     zwp_primary_selection_device_v1_send_data_offer(device, offer);
-    for (const std::string& mime : sourceOf(source_).mimes) {
+    for (const std::string& mime : source_->offered()) {
         zwp_primary_selection_offer_v1_send_offer(offer, mime.c_str());
     }
     zwp_primary_selection_device_v1_send_selection(device, offer);
 }
 
 // A client clears only its own selection.
-void PrimarySelection::setSelection(wl_client* client, wl_resource* source) {
-    if (!source && (!source_ || wl_resource_get_client(source_) != client)) return;
+void PrimarySelection::setSelection(wl_client* client, DataSource* source) {
+    if (!source && (!source_ || source_->client() != client)) return;
     if (source && source == source_) return;
-    if (source_) zwp_primary_selection_source_v1_send_cancelled(source_);
+    if (source_) source_->cancel();
     source_ = source;
-    for (wl_resource* device : devices_) {
-        if (wl_resource_get_client(device) == focus_) sendSelectionTo(device);
-    }
+    announce();
 }
 
-void PrimarySelection::onSourceDestroyed(wl_resource* source) {
+void PrimarySelection::onSourceDestroyed(DataSource* source) {
     if (source_ != source) return;
     source_ = nullptr;
+    announce();
+}
+
+void PrimarySelection::announce() {
     for (wl_resource* device : devices_) {
         if (wl_resource_get_client(device) == focus_) sendSelectionTo(device);
     }
+    server_.dataControl().onPrimaryChanged();
 }
 
-void PrimarySelection::receive(wl_resource* source, const char* mime, int fd) {
+void PrimarySelection::receive(DataSource* source, const char* mime, int fd) {
     auto isOffered = [&] {
         if (!source || source != source_) return false;
-        const std::vector<std::string>& mimes = sourceOf(source).mimes;
+        const std::vector<std::string>& mimes = source->offered();
         return std::find(mimes.begin(), mimes.end(), mime) != mimes.end();
     };
-    if (isOffered()) zwp_primary_selection_source_v1_send_send(source, mime, fd);
+    if (isOffered()) source->requestSend(mime, fd);
     close(fd);
 }
 

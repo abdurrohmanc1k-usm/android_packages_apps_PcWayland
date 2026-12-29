@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <string>
 
+#include "wl/data_control.h"
 #include "wl/dnd.h"
 #include "wl/primary_selection.h"
 #include "wl/server.h"
@@ -27,10 +29,16 @@ wl_resource* createResource(wl_client* client, const wl_interface* interface, ui
 
 void destroyRequest(wl_client*, wl_resource* r) { wl_resource_destroy(r); }
 
-struct SourceData {
+struct SourceData : DataSource {
     Selection* selection = nullptr;
+    wl_resource* resource = nullptr;
     std::vector<std::string> mimes;
     uint32_t actions = 0;
+
+    wl_client* client() const override { return wl_resource_get_client(resource); }
+    const std::vector<std::string>& offered() const override { return mimes; }
+    void requestSend(const char* mime, int fd) override { wl_data_source_send_send(resource, mime, fd); }
+    void cancel() override { wl_data_source_send_cancelled(resource); }
 };
 
 struct OfferData {
@@ -74,7 +82,7 @@ void deviceStartDrag(wl_client* client, wl_resource* r, wl_resource* source, wl_
 }
 
 void deviceSetSelection(wl_client* client, wl_resource* r, wl_resource* source, uint32_t) {
-    selectionOf(r).setSelection(client, source);
+    selectionOf(r).setSelection(client, source ? &sourceOf(source) : nullptr);
 }
 
 const struct wl_data_device_interface kDataDeviceImpl = {deviceStartDrag, deviceSetSelection, destroyRequest};
@@ -85,11 +93,13 @@ void managerCreateSource(wl_client* client, wl_resource* r, uint32_t id) {
     wl_resource* resource =
         createResource(client, &wl_data_source_interface, uint32_t(wl_resource_get_version(r)), id);
     if (!resource) return;
-    auto* data = new SourceData{&selectionOf(r), {}};
+    auto* data = new SourceData;
+    data->selection = &selectionOf(r);
+    data->resource = resource;
     wl_resource_set_implementation(resource, &kDataSourceImpl, data, [](wl_resource* source) {
         SourceData* gone = &sourceOf(source);
         gone->selection->server().dnd().onSourceDestroyed(source);
-        gone->selection->onSourceDestroyed(source);
+        gone->selection->onSourceDestroyed(gone);
         delete gone;
     });
 }
@@ -118,8 +128,9 @@ void setNonBlocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK
 // What a Linux app's selection says, read through a pipe: the read end is ours, the write end went to the app.
 struct Selection::Reader {
     Selection* owner = nullptr;
-    wl_resource* source = nullptr;
+    DataSource* source = nullptr;
     ClipFormat format{};
+    bool isPlainOfHtml = false;  // the second read of a rich text copy: the HTML is already in pendingHtml_
     int fd = -1;
     wl_event_source* io = nullptr;
     wl_event_source* timer = nullptr;
@@ -218,7 +229,7 @@ void Selection::onKeyboardFocus(wl_client* client) {
 }
 
 std::vector<std::string> Selection::currentMimes() const {
-    if (source_) return static_cast<SourceData*>(wl_resource_get_user_data(source_))->mimes;
+    if (source_) return source_->offered();
     if (!clip_) return {};
     std::vector<std::string> mimes;
     for (const char* mime : offeredMimes(clip_->kind)) mimes.push_back(mime);
@@ -229,6 +240,7 @@ void Selection::announce() {
     for (wl_resource* device : devices_) {
         if (wl_resource_get_client(device) == focus_) sendSelectionTo(device);
     }
+    server_.dataControl().onSelectionChanged();
 }
 
 void Selection::sendSelectionTo(wl_resource* device) {
@@ -248,11 +260,11 @@ void Selection::sendSelectionTo(wl_resource* device) {
 // ---- Linux to Android ----
 
 // A client clears only its own selection: apps that unset on exit must not wipe what Android copied.
-void Selection::setSelection(wl_client* client, wl_resource* source) {
-    if (!source && (!source_ || wl_resource_get_client(source_) != client)) return;
+void Selection::setSelection(wl_client* client, DataSource* source) {
+    if (!source && (!source_ || source_->client() != client)) return;
     if (source && source == source_) return;
     dropReaders();
-    if (source_) wl_data_source_send_cancelled(source_);
+    if (source_) source_->cancel();
     source_ = source;
     clip_.reset();
     lastRead_.reset();
@@ -262,18 +274,21 @@ void Selection::setSelection(wl_client* client, wl_resource* source) {
 }
 
 void Selection::startRead() {
-    SourceData& data = sourceOf(source_);
-    std::optional<ClipFormat> format = pickReadableFormat(data.mimes);
-    if (!format) return;
+    std::optional<ClipFormat> format = pickReadableFormat(source_->offered());
+    if (format) beginRead(*format, false);
+}
+
+void Selection::beginRead(const ClipFormat& format, bool isPlainOfHtml) {
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) != 0) return;
     setNonBlocking(fds[0]);
-    wl_data_source_send_send(source_, format->mime, fds[1]);
+    source_->requestSend(format.mime, fds[1]);
     close(fds[1]);
     auto reader = std::make_unique<Reader>();
     reader->owner = this;
     reader->source = source_;
-    reader->format = *format;
+    reader->format = format;
+    reader->isPlainOfHtml = isPlainOfHtml;
     reader->fd = fds[0];
     wl_event_loop* loop = server_.loop();
     reader->io = wl_event_loop_add_fd(loop, reader->fd, WL_EVENT_READABLE, &Reader::onReadable, reader.get());
@@ -282,15 +297,40 @@ void Selection::startRead() {
     readers_.push_back(std::move(reader));
 }
 
-void Selection::dropReaders() { readers_.clear(); }
+void Selection::dropReaders() {
+    readers_.clear();
+    pendingHtml_.reset();
+}
 
 void Selection::finishRead(Reader* reader, bool isDone) {
     auto found = std::find_if(readers_.begin(), readers_.end(), [&](auto& r) { return r.get() == reader; });
     if (found == readers_.end()) return;
     std::unique_ptr<Reader> owned = std::move(*found);
     readers_.erase(found);
-    if (!isDone || owned->data.empty() || owned->source != source_) return;
-    Content content{owned->format.kind, std::make_shared<const std::vector<uint8_t>>(std::move(owned->data))};
+    if (owned->source != source_) return;
+    // Rich text is the HTML and its plain text: the plain text is a second read, and a missing one is no loss.
+    if (owned->isPlainOfHtml) return deliverHtml(isDone ? std::move(owned->data) : std::vector<uint8_t>());
+    if (!isDone || owned->data.empty()) return;
+    if (owned->format.kind == ClipKind::Html) return startPlainRead(std::move(owned->data));
+    deliver(Content{owned->format.kind, std::make_shared<const std::vector<uint8_t>>(std::move(owned->data))});
+}
+
+void Selection::startPlainRead(std::vector<uint8_t> html) {
+    pendingHtml_ = std::move(html);
+    std::optional<ClipFormat> plain = pickTextFormat(source_->offered());
+    if (!plain) return deliverHtml({});
+    beginRead(*plain, true);
+}
+
+void Selection::deliverHtml(std::vector<uint8_t> plain) {
+    if (!pendingHtml_) return;
+    std::string html(pendingHtml_->begin(), pendingHtml_->end());
+    pendingHtml_.reset();
+    std::vector<uint8_t> packed = packHtml(std::string(plain.begin(), plain.end()), html);
+    deliver(Content{ClipKind::Html, std::make_shared<const std::vector<uint8_t>>(std::move(packed))});
+}
+
+void Selection::deliver(const Content& content) {
     lastRead_ = content;
     sendToAndroid(content);
 }
@@ -303,10 +343,11 @@ void Selection::sendToAndroid(const Content& content) {
 }
 
 // What a Linux app leaves behind when it exits stays selected for the others.
-void Selection::onSourceDestroyed(wl_resource* source) {
+void Selection::onSourceDestroyed(DataSource* source) {
     std::erase_if(readers_, [&](auto& r) { return r->source == source; });
     if (source_ != source) return;
     source_ = nullptr;
+    pendingHtml_.reset();
     clip_ = lastRead_;
     lastRead_.reset();
     ++generation_;
@@ -323,7 +364,7 @@ void Selection::setAndroidClip(ClipKind kind, std::vector<uint8_t> bytes) {
     bool isSame = current && current->kind == kind && *current->bytes == *content.bytes;
     if (isSame) return;
     dropReaders();
-    if (source_) wl_data_source_send_cancelled(source_);
+    if (source_) source_->cancel();
     source_ = nullptr;
     lastRead_.reset();
     lastSent_ = content;
@@ -342,7 +383,7 @@ void Selection::receive(uint64_t generation, const char* mime, int fd) {
         return;
     }
     if (source_) {
-        wl_data_source_send_send(source_, mime, fd);
+        source_->requestSend(mime, fd);
         close(fd);
         return;
     }

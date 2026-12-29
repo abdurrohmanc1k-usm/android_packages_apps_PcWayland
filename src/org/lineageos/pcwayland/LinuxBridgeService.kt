@@ -19,7 +19,12 @@ import java.util.concurrent.ConcurrentHashMap
  * container), lets in only processes of this user's containers (SO_PEERCRED, then the cgroup), and hands
  * each line to the handler of its service: one [BridgeHandler] per service, by name.
  */
-class LinuxBridgeService(private val path: String, private val user: Int, handlers: List<BridgeHandler>) {
+class LinuxBridgeService(
+    private val path: String,
+    private val user: Int,
+    handlers: List<BridgeHandler>,
+    private val onAnyHello: () -> Unit = {},
+) {
     private class Listener(val bound: LocalSocket, val server: LocalServerSocket) : Closeable {
         override fun close() = bound.close()
     }
@@ -118,6 +123,7 @@ class LinuxBridgeService(private val path: String, private val user: Int, handle
         peer.services = peer.services + taken
         peer.send(BridgeMessage(Bridge.HELLO, mapOf("version" to Bridge.VERSION, "services" to taken.toList())))
         added.forEach { handlers.getValue(it).onHello(peer) }
+        onAnyHello()
     }
 
     private fun onClosed(connection: BridgeConnection) {

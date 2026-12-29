@@ -32,7 +32,7 @@ the files it received, in order, and closes them once the line is handled. A mem
 gives its index among the line's fds (`"fd":0`). Files are read with `pread` from offset 0 (a memfd shares
 its offset with the sender). More than 16 files received without lines to take them closes the connection.
 
-Both sides send files. Clients send pictures (sealed memfds) and the PDF of a print request; Android sends the
+Both sides send files. Clients send pictures (sealed memfds), the PDF of a print request and the attachments of an email draft; Android sends the
 cast socket of a screen cast (`portal.response` to `portal.screencast_start`) and the camera socket of a camera
 stream (`camera.started`). Android sets the files on the
 socket for the one write of the line (`LocalSocket.setFileDescriptorsForSend`, cleared after it); clients read
@@ -125,7 +125,9 @@ action, and closes the notification (`NotificationClosed`, reason 2) unless it i
 `x11/pc-portal`, the session bus's xdg-desktop-portal backend (`org.freedesktop.impl.portal.desktop.capivaos`),
 asks Android for what needs it (`src/LinuxPortal.kt`, `core/Portal.kt`). Requests carry an `id`, pc-portal's,
 unique on the connection; Android answers each request that waits for one with `portal.response` and the same
-`id`. pc-portal fails (response 2) every request of a connection that ended.
+`id`. pc-portal fails (response 2) every request of a connection that ended. CUPS's `android` backend
+(`x11/pc-cups-backend`) is a second client of this service: one connection per print job, with only `portal.print`
+(id 1), held until Android answers it, since Android drops a request whose connection ends.
 
 ### Android to client: `portal.settings`
 
@@ -142,12 +144,20 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | --- | --- | --- | --- |
 | `portal.open_file` | `home`, `title`, `multiple`, `directory`, `types` (mime types, `*/*` for any) | the document picker (`ACTION_OPEN_DOCUMENT`, or `ACTION_OPEN_DOCUMENT_TREE` for a folder) | the files in the shared home; a document of another provider is copied into `.cache/pc-wayland/open` first; a folder must be of the storage |
 | `portal.save_file` | `home`, `title`, `name`, `mime` (may be empty) | `ACTION_CREATE_DOCUMENT`, which makes the file | its path; a file made outside the storage is removed and the answer is 2 |
+| `portal.save_files` | `home`, `title`, `names` (at most 64) | `ACTION_OPEN_DOCUMENT_TREE`, then each name made in that folder | their paths in the order of `names`; none when the folder is not of the storage (2) |
 | `portal.screenshot` | `home` | a capture of the display, saved as `Pictures/Screenshots/Screenshot_<date>-<time>.png` | that file |
+| `portal.account` | `home`, `app_id`, `reason` | a dialog; on yes, the Android user's name and photo (saved in the home as `.cache/pc-wayland/account/avatar.png`) | `name` (may be empty) and `paths` with the photo, none without one (1 when denied) |
+| `portal.location_start` | `app_id`, `accuracy` (GeoClue's level, 0 to 5), `distance` (meters), `time` (seconds) | `LocationManager` updates for that client (asks Android's permission first when missing) | no answer: fixes (`portal.location`), or `portal.location_stopped` when it cannot run |
+| `portal.location_stop` | the `id` of the start | removes its updates | no answer |
+| `portal.wallpaper` | `app_id`, `set_on` (`background`, `lockscreen` or `both`), `fd` 0, `fds` 1: the picture | a dialog with the picture; on yes, the Android wallpaper | none (1 when refused, 2 when not an image) |
+| `portal.email` | `app_id`, `addresses`, `cc`, `bcc`, `subject`, `body`, `names` (file names, may be empty strings), `fds` 0 to 4: the attachments | Android's chooser for a draft: `ACTION_SENDTO`, or `ACTION_SEND` with the files as content URIs | none (2 when no app opened it) |
+| `portal.choose_app` | `app_id`, `uri`, `choices` (desktop file ids), `names` (side by side), `last_choice` | a dialog listing the names, the last choice first | none; `choice`, the id picked (1 when cancelled) |
+| `portal.pick_color` | `app_id` | the display's capture frozen over the desktop; the person taps a pixel | none; `color`, `#rrggbb` (1 when cancelled) |
 | `portal.print` | `title`, `fd` 0, `fds` 1: the PDF | Android's print dialog | none (1 when nothing was printed) |
 | `portal.access` | `app_id`, `title`, `subtitle`, `body`, `grant_label`, `deny_label` | a dialog; empty labels are Android's | none (0 granted, 1 denied) |
 | `portal.camera_access` | `app_id` | the container's camera answer (service `camera`): kept, or asked once in a dialog and kept | none (0 allowed, 1 not) |
 | `portal.inhibit` | `idle`, `suspend`, `app_id`, `reason` | a wake lock: the screen stays on for `idle`, the device awake for `suspend` only | no answer |
-| `portal.screencast_start` | `app_id`, `display` (0; another display is refused) | a dialog; on yes, display 0 mirrored for the container (see "The cast socket") | none; `width`, `height` and the cast socket (`fds` 1) when 0 |
+| `portal.screencast_start` | `app_id`, `display` (optional: a display id the app named; without it the dialog lists the displays), `cursor_mode` (`hidden` when absent, `embedded`, `metadata`), `persist_mode` (0, 1 or 2), `restore_token` (what Android answered last time, may be empty) | a dialog (display to pick, "do not ask again" when `persist_mode` is above 0 and `app_id` is not empty); on yes, the display mirrored for the container (see "The cast socket"). A `restore_token` that is the app's remembered share, for a display that is still there, skips the dialog | none; `width`, `height`, `cursor_mode`, `restore_token`, `persist_mode` and the cast socket (`fds` 1) when 0 |
 | `portal.screencast_stop` | the `id` of the start | ends that cast; a dialog still open for it starts nothing | no answer |
 | `portal.uninhibit` | the `id` of the inhibit | releases it | no answer |
 | `portal.shortcuts_bind` | `app_id`, `ids`, `descriptions`, `triggers` (side by side; a trigger is the shortcuts spec's, `CTRL+ALT+a`, or empty) | a dialog for the shortcuts it does not know for this container and app whose keys are free (none: no dialog); a "yes" keeps them | none; `ids`, `descriptions`, `triggers` of the bound ones (`triggers` as read, `Alt+Space`); a "no" answers 0 with the ones bound before |
@@ -157,6 +167,11 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | `portal.remote_start` | `app_id`, `keyboard` (true; nothing else is offered) | a dialog; on yes, a notification with Stop while the session runs | none |
 | `portal.remote_key` | the `id` of the start, `keycode` (evdev) or `keysym` (X), `pressed` | the key in the compositor's seat, for the focused Linux window when it is of the peer's container | no answer |
 | `portal.remote_stop` | the `id` of the start | releases its keys, removes its notification | no answer |
+
+Every request that shows something (`open_file`, `save_file`, `save_files`, `print`, `access`, `screencast_start`,
+`shortcuts_bind`, `remote_start`, `choose_app`, `account`, `wallpaper`) also carries `parent_window`, the portal's own
+string: `wayland:<handle>` is a window exported with xdg-foreign, and Android starts `PortalActivity` over that
+window's task; `x11:<xid>`, empty or unknown opens it alone.
 
 `home` is the caller's `$HOME`, `/home/<user>`; anything else is refused. A connection holds 4 remote sessions at most;
 a bind request names 32 shortcuts at most. pc-portal sends `shortcuts_active` again after every hello; everything held,
@@ -169,9 +184,21 @@ it still holds again after the next hello.
 `{"type":"portal.response","id":4,"response":0,"paths":["/home/ana/Download/a.pdf"]}`: `response` is the
 portal's (0 done, 1 cancelled by the person, 2 failed).
 
-A started screen cast: `{"type":"portal.response","id":9,"response":0,"paths":[],"width":1920,"height":1080,"fds":1}`.
-The cast runs until its socket closes on either side, `portal.screencast_stop`, or the end of the connection
+A started screen cast: `{"type":"portal.response","id":9,"response":0,"paths":[],"width":1920,"height":1080,"cursor_mode":"embedded","restore_token":"","persist_mode":0,"fds":1}`.
+`cursor_mode` is what the cast really does with the pointer: `hidden` and `metadata` casts keep Android's pointer
+out of the picture with a trusted overlay window, and when Android refuses that window the cast is an `embedded` one.
+`restore_token` is empty and `persist_mode` 0 unless the person asked to remember the share (and the app has an id);
+`persist_mode` 2 lasts until the person revokes it (App info of a Linux app, Screen sharing), 1 until the container's
+session ends. Android keeps the token with the app's id and the display's unique id; apps without an id are not
+remembered. The cast runs until its socket closes on either side, `portal.screencast_stop`, or the end of the connection
 (Android stops every cast of the connection). A connection runs 4 casts at most.
+
+### Android to client: location
+
+- `{"type":"portal.location","id":3,"latitude":-15.78,"longitude":-47.93,"time":1766000000000,"accuracy":20.0}`: a fix of
+  the `portal.location_start` with that `id`; `altitude`, `speed` (m/s) and `heading` (degrees) only when Android knows them.
+- `{"type":"portal.location_stopped","id":3}`: Android cannot give that client fixes. pc-portal sends the started clients'
+  lines again after every hello.
 
 ### Android to client: shortcuts and remote control
 
@@ -194,7 +221,8 @@ message is one packet of 80 bytes, little endian:
 
 ```c
 struct Message {
-    uint32_t type;        // 1 buffer, 2 frame (Android to client); 3 release (client to Android); 4 clear (Android)
+    uint32_t type;        // 1 buffer, 2 frame (Android to client); 3 release (client to Android); 4 clear (Android);
+                          // 5 cursor image, 6 cursor move (Android, metadata casts only)
     uint32_t slot;        // a buffer of Android's pool; never reused within a cast
     uint32_t width, height;
     uint32_t format;      // DRM fourcc (XBGR8888 for Android's RGBX_8888)
@@ -214,6 +242,14 @@ struct Message {
   copied or dropped).
 - `clear`: the display changed size; every slot is forgotten (Android does not wait for their releases) and
   new `buffer` messages follow with the new size.
+
+- `cursor image` (metadata casts): the pointer's picture, `width` by `height` pixels (64 at most), `format` DRM
+  ABGR8888 (RGBA bytes), `strides[0]` its row size, `offsets[0]` and `offsets[1]` the hotspot; one memfd with the pixels
+  rides on the packet (`planes` 1). It is a plain arrow: the shape the system pointer takes over an app is not known.
+- `cursor move` (metadata casts): the pointer is at (`width`, `height`), two signed pixels on the cast's display; `format`
+  is 1 while a mouse pointer is on it. Android sends at most one every 16 ms and may drop one when the container
+  reads slowly. pc-screencast writes the newest into `SPA_META_Cursor` of every buffer, and sends an empty buffer
+  (`SPA_CHUNK_FLAG_CORRUPTED`) with it when the pointer moved and the screen did not.
 
 Android ends the cast by shutting the socket down (the notification's Stop, `portal.screencast_stop`, the end of
 the bridge connection); pc-screencast then ends, and pc-portal tells the app that the session closed.
@@ -273,6 +309,47 @@ Android ends the stream by shutting the socket down: `camera.stop`, the camera's
 blocking the camera for the container, the camera unplugged, taken by another app or failing, the end of the bridge
 connection. The client closing its end stops the camera too.
 
+## Service `mpris`
+
+`x11/pc-mpris`, a client of the session bus's `org.mpris.MediaPlayer2.*` players (`src/LinuxMpris.kt`,
+`core/Mpris.kt`), shows each player as a MediaSession in Android's media controls. Players are told by their bus
+name (`id`), unique in the container.
+
+On hello, Android releases every session it holds for the container, and pc-mpris sends each player again. When
+the connection ends, Android releases them all.
+
+### Client to Android: `mpris.player`
+
+The player's whole state, sent again when anything of it changes (and its position with it).
+
+```json
+{"type":"mpris.player","id":"org.mpris.MediaPlayer2.vlc","identity":"VLC media player","desktop_entry":"vlc",
+ "title":"Song","artist":"Ana, Bia","album":"Album","status":"Playing","length_ms":200000,"position_ms":5000,
+ "rate_milli":1000,"can_play":true,"can_pause":true,"can_next":true,"can_previous":false,"can_seek":true,
+ "art":{"format":"png","fd":0},"fds":1}
+```
+
+- `status`: `Playing`, `Paused` or `Stopped` (`PlaybackStatus`). `length_ms` is 0 when unknown. `rate_milli` is the
+  speed times 1000. The `can_*` members are the player's `CanPlay`, `CanPause`, `CanGoNext`, `CanGoPrevious`,
+  `CanSeek`. Android takes `position_ms` as read at the moment of the line and runs it forward at the speed while
+  `Playing`.
+- `art`: absent when the cover is the one Android already has; `null` when there is none (or it could not be read);
+  else the picture, as the notifications' `image`: `format` `png` (any picture BitmapFactory reads) and the `fd` of a
+  memfd with the bytes (at most 8 MiB). Only `file://` covers are read.
+
+### Client to Android: `mpris.gone`
+
+`{"type":"mpris.gone","id":"org.mpris.MediaPlayer2.vlc"}`: the player left the bus. Android releases its session.
+
+### Android to client: `mpris.control`
+
+`{"type":"mpris.control","id":"org.mpris.MediaPlayer2.vlc","action":"seek","position_ms":42000}`
+
+- `action`: `play`, `pause`, `next`, `previous`, `stop` or `seek` (`position_ms`, absolute). pc-mpris calls the
+  player's `Play`, `Pause`, `Next`, `Previous`, `Stop` and `SetPosition` (`Seek` by the distance when the player
+  gave no track id). An unknown player or action is ignored.
+- Android sends `pause` to every playing player when the audio output becomes noisy (headphones unplugged).
+
 ## Service `a11y`
 
 `x11/pc-a11y`, the session bus's `org.freedesktop.a11y.Manager` (`/org/freedesktop/a11y/Manager`, interface
@@ -309,7 +386,8 @@ sent. TalkBack stays quiet over the windows of a container whose pc-a11y is conn
 2. Its messages here, under its own section, `"<service>.<verb>"`.
 3. A client that says hello with the service and waits for it in the answer.
 
-Clients today: `pc-notifications` (`notifications`), `pc-portal` (`portal`), `pc-a11y` (`a11y`), `pc-camera` (`camera`).
+Clients today: `pc-notifications` (`notifications`), `pc-portal` and `pc-cups-backend` (`portal`), `pc-a11y` (`a11y`),
+`pc-mpris` (`mpris`), `pc-camera` (`camera`).
 
 Planned: `open`, the requests of the bundle's `xdg-open` (today a FIFO, `/run/pc-wayland/open`, see the
 README's "Opening links and files"), as `{"type":"open.request","home":"/home/u","target":"https://..."}`

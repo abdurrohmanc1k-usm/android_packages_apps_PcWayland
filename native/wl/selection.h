@@ -4,7 +4,7 @@
 // (setAndroidClip). The keyboard-focused client's wl_data_devices are told about it with a wl_data_offer
 // (focus rule of the protocol); other clients learn it when they get focus.
 //
-// Toward Android: when a Linux app takes the selection, the best text or PNG format it offers (core/clipboard.h)
+// Toward Android: when a Linux app takes the selection, the best text, HTML or image format it offers (core/clipboard.h)
 // is read through a pipe without blocking the compositor, with a size cap and a timeout, and handed to
 // Scene::onClipboard. Toward Linux: a client's wl_data_offer.receive is served from the pushed bytes, written
 // into the client's pipe as it accepts them.
@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "core/clipboard.h"
+#include "wl/data_source.h"
 
 namespace pcwl {
 
@@ -39,11 +40,15 @@ public:
     // Bookkeeping for the bound resources (called from the protocol handlers).
     void addDevice(wl_resource* device);
     void removeDevice(wl_resource* device);
-    void setSelection(wl_client* client, wl_resource* source);
-    void onSourceDestroyed(wl_resource* source);
+    void setSelection(wl_client* client, DataSource* source);
+    void onSourceDestroyed(DataSource* source);
     void receive(uint64_t generation, const char* mime, int fd);
     Server& server() const { return server_; }
     const std::vector<wl_resource*>& devices() const { return devices_; }
+    // What a client pasting now would be offered, and which selection it belongs to (an offer made for an
+    // older one is refused by receive).
+    std::vector<std::string> currentMimes() const;
+    uint64_t generation() const { return generation_; }
     // Writes [bytes] into [fd] (the client's pipe) as it accepts them, then closes it.
     void writeTo(int fd, std::shared_ptr<const std::vector<uint8_t>> bytes);
 
@@ -56,10 +61,13 @@ private:
         std::shared_ptr<const std::vector<uint8_t>> bytes;
     };
 
-    std::vector<std::string> currentMimes() const;
     void announce();
     void sendSelectionTo(wl_resource* device);
     void startRead();
+    void beginRead(const ClipFormat& format, bool isPlainOfHtml);
+    void startPlainRead(std::vector<uint8_t> html);
+    void deliverHtml(std::vector<uint8_t> plain);
+    void deliver(const Content& content);
     void dropReaders();
     void finishRead(Reader* reader, bool isDone);
     void finishWrite(Writer* writer);
@@ -68,9 +76,10 @@ private:
     Server& server_;
     std::vector<wl_resource*> devices_;
     wl_client* focus_ = nullptr;
-    wl_resource* source_ = nullptr;     // a Linux app's selection
+    DataSource* source_ = nullptr;      // a Linux app's selection
     std::optional<Content> clip_;       // else Android's (or what the last Linux source left behind)
     std::optional<Content> lastRead_;   // what the current source offered, once read
+    std::optional<std::vector<uint8_t>> pendingHtml_;  // the HTML of a rich text copy, till its plain text is read
     std::optional<Content> lastSent_;   // what Android got last, so the same bytes do not go back and forth
     uint64_t generation_ = 0;
     std::vector<std::unique_ptr<Reader>> readers_;

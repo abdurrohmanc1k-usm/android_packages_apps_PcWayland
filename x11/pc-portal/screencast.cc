@@ -2,8 +2,10 @@
 // Capture (PipeWire)", browsers' screen sharing). Start asks Android ("portal.screencast_start"), which shows its
 // consent dialog, mirrors display 0 and answers with its size and one end of a socketpair; pc-screencast (the
 // bundle's producer) takes that end, publishes the frames as a Video/Source node and prints its id, which Start
-// returns. The app reaches the node through xdg-desktop-portal's OpenPipeWireRemote. One monitor, no cursor
-// metadata, nothing persisted: persist_mode and restore_data are ignored.
+// returns. The app reaches the node through xdg-desktop-portal's OpenPipeWireRemote. Monitors only (Android's
+// dialog lists its displays); the pointer is hidden, embedded or sent as SPA_META_Cursor as the app asks; a
+// persist_mode makes Android hand back a restore token, kept as restore_data ("capivaos", 1, token), and the token
+// the app brings next time lets Android skip its dialog (it forgets it when the person revokes the share).
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -15,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <string>
 
 #include "portal.h"
 
@@ -30,6 +33,18 @@ constexpr char kNodePrefix[] = "node ";
 constexpr uint32_t kVersion = 4;
 constexpr uint32_t kSourceMonitor = 1;
 constexpr uint32_t kCursorHidden = 1;
+constexpr uint32_t kCursorEmbedded = 2;
+constexpr uint32_t kCursorMetadata = 4;
+constexpr char kCursorMetadataWord[] = "metadata";
+constexpr char kRestoreVendor[] = "capivaos";
+constexpr uint32_t kRestoreVersion = 1;
+
+// SelectSources' cursor_mode in the bridge's words (BRIDGE.md, "portal.screencast_start").
+const std::map<uint32_t, const char*> kCursorWords = {
+    {kCursorHidden, "hidden"},
+    {kCursorEmbedded, "embedded"},
+    {kCursorMetadata, kCursorMetadataWord},
+};
 
 struct Cast {
     uint64_t id = 0;                  // the Start request's: Android's name for the cast
@@ -39,6 +54,12 @@ struct Cast {
     std::string text;
     int32_t width = 0;
     int32_t height = 0;
+    uint32_t cursorMode = kCursorHidden;  // SelectSources': what the app asked for
+    uint32_t persistMode = 0;
+    std::string restoreToken;             // SelectSources' restore_data, when it is ours
+    std::string answeredCursor;           // what Android really does with the pointer
+    std::string answeredToken;            // what Android remembered the share by, "" when nothing
+    uint32_t answeredPersist = 0;
 };
 
 struct ScreenCasts {
@@ -70,8 +91,9 @@ int appendStreams(sd_bus_message* reply, uint32_t node, int32_t width, int32_t h
     return r;
 }
 
-// The producer gets the socket as fd 3 and writes its node id on the pipe; nothing else of pc-portal.
-pid_t spawnProducer(int socket, int* output) {
+// The producer gets the socket as fd 3 and writes its node id on the pipe; nothing else of pc-portal. A metadata
+// cast tells it with a second argument.
+pid_t spawnProducer(int socket, bool isCursorMetadata, int* output) {
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) return -1;
     pid_t pid = fork();
@@ -81,6 +103,7 @@ pid_t spawnProducer(int socket, int* output) {
         if (moved < 0 || dup2(pipeFds[1], STDOUT_FILENO) < 0 || dup2(moved, kProducerSocketFd) < 0) _exit(127);
         char fdText[16];
         std::snprintf(fdText, sizeof fdText, "%d", kProducerSocketFd);
+        if (isCursorMetadata) execl(kProducer, kProducer, fdText, kCursorMetadataWord, static_cast<char*>(nullptr));
         execl(kProducer, kProducer, fdText, static_cast<char*>(nullptr));
         _exit(127);
     }
@@ -133,8 +156,13 @@ void readNode(ScreenCasts& casts, const std::string& session, Cast& cast) {
     if (line.rfind(kNodePrefix, 0) != 0) return readNode(casts, session, cast);
     uint32_t node = uint32_t(std::strtoul(line.c_str() + std::strlen(kNodePrefix), nullptr, 10));
     int32_t width = cast.width, height = cast.height;
-    Portal::replyNow(cast.call, kResponseOk, [node, width, height](sd_bus_message* reply, const Fields&) {
-        return appendStreams(reply, node, width, height);
+    std::string token = cast.answeredToken;
+    uint32_t persist = token.empty() ? 0 : cast.answeredPersist;
+    Portal::replyNow(cast.call, kResponseOk, [node, width, height, token, persist](sd_bus_message* reply, const Fields&) {
+        int r = appendStreams(reply, node, width, height);
+        if (r >= 0 && persist) r = appendEntry(reply, "persist_mode", "u", persist);
+        if (r >= 0 && persist) r = appendEntry(reply, "restore_data", "(suv)", kRestoreVendor, kRestoreVersion, "s", token.c_str());
+        return r;
     });
     sd_bus_message_unref(cast.call);
     cast.call = nullptr;
@@ -166,7 +194,10 @@ void onStarted(ScreenCasts& casts, const std::string& session, sd_bus_message* c
     Cast& cast = found->second;
     cast.width = int32_t(std::strtol(textOf(answer, "width").c_str(), nullptr, 10));
     cast.height = int32_t(std::strtol(textOf(answer, "height").c_str(), nullptr, 10));
-    cast.pid = spawnProducer(socket, &cast.output);
+    cast.answeredCursor = textOf(answer, "cursor_mode");
+    cast.answeredToken = textOf(answer, "restore_token");
+    cast.answeredPersist = uint32_t(std::strtoul(textOf(answer, "persist_mode").c_str(), nullptr, 10));
+    cast.pid = spawnProducer(socket, cast.answeredCursor == kCursorMetadataWord, &cast.output);
     int error = errno;
     close(socket);
     if (cast.pid < 0) {
@@ -190,14 +221,49 @@ int onCreateSession(sd_bus_message* m, void* userdata, sd_bus_error*) {
     return replySession(m, session);
 }
 
-// Only the monitor is offered (AvailableSourceTypes), so there is nothing to choose: Start shows the dialog.
+// restore_data (suv): the token when it is ours (vendor and version), "" for anyone else's.
+int readRestoreData(sd_bus_message* m, std::string& token) {
+    int r = sd_bus_message_enter_container(m, 'v', "(suv)");
+    if (r < 0) {
+        int skipped = sd_bus_message_skip(m, "v");
+        return skipped < 0 ? skipped : 0;
+    }
+    const char* vendor = nullptr;
+    uint32_t version = 0;
+    if ((r = sd_bus_message_enter_container(m, 'r', "suv")) < 0) return r;
+    if ((r = sd_bus_message_read(m, "su", &vendor, &version)) < 0) return r;
+    const char* data = nullptr;
+    if (sd_bus_message_enter_container(m, 'v', "s") > 0) {
+        if ((r = sd_bus_message_read(m, "s", &data)) < 0) return r;
+        if ((r = sd_bus_message_exit_container(m)) < 0) return r;
+    } else if ((r = sd_bus_message_skip(m, "v")) < 0) {
+        return r;
+    }
+    if (vendor && data && version == kRestoreVersion && std::strcmp(vendor, kRestoreVendor) == 0) token = data;
+    if ((r = sd_bus_message_exit_container(m)) < 0) return r;
+    return sd_bus_message_exit_container(m);
+}
+
+// The monitor is the only source (AvailableSourceTypes), so what is chosen here is the pointer and whether to
+// remember: Android's dialog picks the display and asks the person.
 int onSelectSources(sd_bus_message* m, void* userdata, sd_bus_error*) {
     auto& casts = castsOf(userdata);
     const char *handle = nullptr, *session = nullptr, *appId = nullptr;
     int r = sd_bus_message_read(m, "oos", &handle, &session, &appId);
-    if (r >= 0) r = readOptions(m, {});
+    uint32_t cursorMode = kCursorHidden, persistMode = 0;
+    std::string token;
+    if (r >= 0) r = readOptions(m, {
+        {"cursor_mode", [&](sd_bus_message* v) { return readVariant(v, 'u', &cursorMode); }},
+        {"persist_mode", [&](sd_bus_message* v) { return readVariant(v, 'u', &persistMode); }},
+        {"restore_data", [&](sd_bus_message* v) { return readRestoreData(v, token); }},
+    });
     if (r < 0) return r;
-    return Portal::replyNow(m, casts.casts.count(session) ? kResponseOk : kResponseFailed);
+    auto found = casts.casts.find(session);
+    if (found == casts.casts.end()) return Portal::replyNow(m, kResponseFailed);
+    if (kCursorWords.count(cursorMode)) found->second.cursorMode = cursorMode;
+    found->second.persistMode = persistMode;
+    found->second.restoreToken = token;
+    return Portal::replyNow(m, kResponseOk);
 }
 
 int onStart(sd_bus_message* m, void* userdata, sd_bus_error*) {
@@ -211,7 +277,10 @@ int onStart(sd_bus_message* m, void* userdata, sd_bus_error*) {
     uint64_t id = casts.portal.nextId();
     found->second.id = id;
     JsonObject line;
-    line.text("type", "portal.screencast_start").number("id", int64_t(id)).text("app_id", appId).number("display", 0);
+    line.text("type", "portal.screencast_start").number("id", int64_t(id)).text("app_id", appId)
+        .text("cursor_mode", kCursorWords.at(found->second.cursorMode))
+        .number("persist_mode", int64_t(found->second.persistMode)).text("restore_token", found->second.restoreToken);
+    line.text("parent_window", parent);
     std::string path = session;
     return casts.portal.askThen(m, handle, id, line, [&casts, path](sd_bus_message* call, uint32_t response,
                                                                      const Fields& answer) {
@@ -224,7 +293,7 @@ int onSourceTypes(sd_bus*, const char*, const char*, const char*, sd_bus_message
 }
 
 int onCursorModes(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
-    return sd_bus_message_append(reply, "u", kCursorHidden);
+    return sd_bus_message_append(reply, "u", kCursorHidden | kCursorEmbedded | kCursorMetadata);
 }
 
 int onVersion(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {

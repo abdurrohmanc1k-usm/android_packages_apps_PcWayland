@@ -26,6 +26,7 @@ class Outputs;
 class Dmabuf;
 class Activation;
 class Tray;
+class DataControl;
 class Selection;
 class PrimarySelection;
 class Dnd;
@@ -59,6 +60,7 @@ public:
     Activation& activation() const { return *activation_; }
     Selection& selection() const { return *selection_; }
     PrimarySelection& primarySelection() const { return *primarySelection_; }
+    DataControl& dataControl() const { return *dataControl_; }
     Dnd& dnd() const { return *dnd_; }
 
     int addSocketFd(int listeningFd);
@@ -148,6 +150,7 @@ private:
     std::unique_ptr<Tray> tray_;
     std::unique_ptr<Selection> selection_;
     std::unique_ptr<PrimarySelection> primarySelection_;
+    std::unique_ptr<DataControl> dataControl_;
     std::unique_ptr<Dnd> dnd_;
     std::map<WindowId, Window*> windows_;
     std::map<std::string, KeyGrabs> keyGrabs_;

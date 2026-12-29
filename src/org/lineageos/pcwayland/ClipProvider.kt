@@ -7,17 +7,18 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import org.lineageos.pcwayland.core.ImageTypes
 import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * The pictures Linux apps copy: ClipboardSync saves each one in the cache and puts this URI in Android's
+ * The pictures Linux apps copy (PNG, JPEG, WebP, GIF): ClipboardSync saves each one in the cache and puts this URI in Android's
  * clip. Read only, and only files that ClipboardSync named.
  */
 class ClipProvider : ContentProvider() {
     override fun onCreate() = true
 
-    override fun getType(uri: Uri): String? = fileOf(uri)?.let { "image/png" }
+    override fun getType(uri: Uri): String? = fileOf(uri)?.let { ImageTypes.ofExtension(it.extension)?.mime }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val file = fileOf(uri) ?: throw FileNotFoundException(uri.toString())
@@ -43,7 +44,7 @@ class ClipProvider : ContentProvider() {
     companion object {
         const val DIR = "clips"
         private const val AUTHORITY = "org.lineageos.pcwayland.clip"
-        private val NAME = Regex("clip-\\d+\\.png")
+        private val NAME = Regex("clip-\\d+\\.(png|jpg|gif|webp)")
 
         fun uriOf(name: String): Uri = Uri.parse("content://$AUTHORITY/$name")
     }

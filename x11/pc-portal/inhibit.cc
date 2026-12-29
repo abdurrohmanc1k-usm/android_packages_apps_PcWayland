@@ -31,10 +31,7 @@ int onInhibit(sd_bus_message* m, void* userdata, sd_bus_error*) {
     bool isIdle = flags & kInhibitIdle, isSuspend = flags & kInhibitSuspend;
     uint64_t id = inhibitions.portal.nextId();
     if (isIdle || isSuspend) {
-        JsonObject line;
-        line.text("type", "portal.inhibit").number("id", int64_t(id)).flag("idle", isIdle).flag("suspend", isSuspend);
-        line.text("app_id", appId).text("reason", reason);
-        inhibitions.lines[id] = line.line();
+        inhibitions.lines[id] = buildInhibitLine(id, isIdle, isSuspend, appId, reason);
         inhibitions.portal.tell(inhibitions.lines[id]);
     }
     inhibitions.portal.exportRequest(handle, [&inhibitions, id] {
@@ -79,6 +76,13 @@ const sd_bus_vtable kVtable[] = {
 };
 
 }  // namespace
+
+std::string buildInhibitLine(uint64_t id, bool isIdle, bool isSuspend, const char* appId, const char* reason) {
+    JsonObject line;
+    line.text("type", "portal.inhibit").number("id", int64_t(id)).flag("idle", isIdle).flag("suspend", isSuspend);
+    line.text("app_id", appId).text("reason", reason);
+    return line.line();
+}
 
 int addInhibit(Portal& portal) {
     static Inhibitions inhibitions{portal, {}};

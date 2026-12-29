@@ -98,6 +98,8 @@ public:
     // Bookkeeping for bound resources.
     void addPointer(wl_resource* r);
     void addKeyboard(wl_resource* r);
+    // wl_keyboard.repeat_info with the server's config to every keyboard that takes it (version 4 on).
+    void sendRepeatInfo();
     void addRelativePointer(wl_resource* r);
     void addTouch(wl_resource* r);
     void addSeat(wl_resource* r);
@@ -107,6 +109,9 @@ public:
     PointerConstraint* constraintOf(const Surface* surface) const;
     Server& server() const { return server_; }
     Surface* pointerFocus() const { return pointerFocus_; }
+    // The window Android says has the keyboard, and the surface that has it (null when none can take keys).
+    WindowId keyboardWindow() const { return keyboardWindow_; }
+    Surface* keyboardFocus() const { return keyboardFocus_; }
     WindowId pointerWindow() const { return pointerWindow_; }
     std::vector<CursorRole*>& cursors() { return cursors_; }
     Gestures& gestures() const { return *gestures_; }

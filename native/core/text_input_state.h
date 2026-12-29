@@ -13,6 +13,13 @@ namespace pcwl {
 
 constexpr uint32_t kTextInputActionSubmit = 1;  // zwp_text_input_v3.action.submit
 
+// zwp_text_input_v1's content_hint when the client sets no content type (completion, correction, capitalization).
+constexpr uint32_t kTextInputV1DefaultHint = 0x7;
+
+// v1's content_purpose to v3's: the hints are the same bits, but v3 has `pin` at 9, which shifts date, time,
+// datetime and terminal up by one.
+uint32_t textInputPurposeFromV1(uint32_t purpose);
+
 struct SurroundingText {
     std::string text;  // UTF-8, at most 4000 bytes
     int32_t cursor = 0;  // byte offsets in text
@@ -36,6 +43,8 @@ struct TextInputFields {
 class TextInputState {
 public:
     void enable();
+    // text-input v1's activate: enables and keeps what the client already set.
+    void activate();
     void disable();
     void setSurroundingText(std::string text, int32_t cursor, int32_t anchor);
     void setTextChangeCause(uint32_t cause);

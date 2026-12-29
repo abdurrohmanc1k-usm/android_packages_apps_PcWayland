@@ -130,6 +130,14 @@ public:
     const std::string& title() const { return title_; }
     const std::string& appId() const { return appId_; }
     XdgToplevel* parent() const { return parent_; }
+    // xdg_toplevel.set_parent and zxdg_imported_v2.set_parent_of: one path. False (and nothing changes) when
+    // [parent] would make the toplevel its own ancestor.
+    bool setParentToplevel(XdgToplevel* parent);
+    // xdg_dialog_v1: the dialog object tied to this toplevel (null: none) and its set_modal hint.
+    wl_resource* dialog() const { return dialog_; }
+    void setDialog(wl_resource* dialog) { dialog_ = dialog; }
+    bool isModal() const { return isModal_; }
+    void setModal(bool isModal) { isModal_ = isModal; }
     Size minSize() const { return minSize_; }
     Size maxSize() const { return maxSize_; }
 
@@ -138,6 +146,9 @@ public:
     void sendConfigureEvent(const Configure& configure);
     void onMapped();
     void onUnmapped();
+    // xdg_toplevel_icon_v1.set_icon: double-buffered, so it waits for the next commit (applyIcon).
+    void setIcon(WindowIcon icon);
+    void applyIcon();
     // After each commit: tells the scene the size the client settled on (Scene::onWindowSized).
     void reportSize();
     void sendClose();
@@ -169,7 +180,11 @@ private:
     Size maxSize_;
     wl_resource* decoration_ = nullptr;
     bool wantsClientSide_ = false;
+    WindowIcon icon_;
+    std::optional<WindowIcon> pendingIcon_;
     wl_listener parentDestroyed_{};
+    wl_resource* dialog_ = nullptr;
+    bool isModal_ = false;
 };
 
 class XdgPopup {

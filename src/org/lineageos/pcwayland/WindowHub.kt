@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -38,8 +39,14 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         var pendingFullscreen: WindowRequest? = null,
         // The display xdg_toplevel.set_fullscreen named, until the full screen request that goes with it is handled.
         var pendingDisplay: Int? = null,
+        // A zwp_idle_inhibitor_v1 holds the screen on while the window is shown; kept for an Activity that comes later.
+        var isIdleInhibited: Boolean = false,
         // Set from a user close until the client answers (unmaps, or opens a dialog of its own, like a save prompt).
         var closeWatch: Runnable? = null,
+        // The icon the app gave the window (xdg_toplevel_icon_v1); null: the desktop file's.
+        var clientIcon: Bitmap? = null,
+        // zwp_keyboard_shortcuts_inhibitor_v1 is active: the Activity asks Android for keyboard capture.
+        var isKeyboardCaptured: Boolean = false,
     )
 
     /** The Activity a window opens in, and the height of the caption Android draws above it. */
@@ -50,6 +57,29 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
     private val launches = LaunchDisplays()
 
     fun recordOf(window: Int): Record? = records[window]
+
+    private val handleLookups = mutableMapOf<Int, (Int) -> Unit>()
+    private var lastTicket = 0
+
+    /**
+     * The Activity of the window an xdg-foreign handle names (a portal's parent_window), on the main thread; null when
+     * the handle is unknown or its window has no Activity. The compositor answers; after [HANDLE_LOOKUP_MS] without
+     * it the answer is none.
+     */
+    fun findActivityOfHandle(handle: String, onFound: (WindowActivity?) -> Unit) {
+        val ticket = ++lastTicket
+        val answer = { window: Int ->
+            handleLookups.remove(ticket)
+            onFound(records[window]?.activity?.takeUnless { it.isFinishing })
+        }
+        handleLookups[ticket] = answer
+        main.postDelayed({ handleLookups.remove(ticket)?.invoke(0) }, HANDLE_LOOKUP_MS)
+        NativeCompositor.nativeAskHandleWindow(ticket, handle)
+    }
+
+    override fun onHandleWindow(ticket: Int, window: Int) {
+        handleLookups.remove(ticket)?.invoke(window)
+    }
 
     // The display of the Terminal window that has the focus, null when none has it.
     private var terminalDisplay: Int? = null
@@ -159,6 +189,7 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
     override fun onWindowMapped(window: Int, title: String, appId: String, parent: Int, width: Int, height: Int, isSelfDecorated: Boolean) {
         val record = Record(title, appId, width, height, isSelfDecorated, parent)
         records[window] = record
+        main.post(::updateForeground)
         // A dialog of the window being closed (a save prompt) is the client's answer.
         records[parent]?.let { parentRecord ->
             if (parentRecord.closeWatch != null) {
@@ -167,19 +198,26 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
             }
         }
         sendContainer(window, appId)
+        if (parent == 0) LaunchNotice.onWindowMapped(context, appId)
         open(window, record)
     }
 
+    private fun updateForeground() = CompositorService.updateForeground(records.isNotEmpty())
+
     override fun onWindowChanged(window: Int, title: String, appId: String) {
         val record = records[window] ?: return
+        val hasNewAppId = record.appId != appId
         record.title = title
         record.appId = appId
+        // The app_id may come after the map: the app's launch is done then.
+        if (hasNewAppId && record.parent == 0) LaunchNotice.onWindowMapped(context, appId)
         sendContainer(window, appId)
         record.activity?.updateTaskDescription()
     }
 
     override fun onWindowUnmapped(window: Int) {
         val record = records.remove(window) ?: return
+        main.post(::updateForeground)
         stopWatchingClose(record)
         record.activity?.finishByClient()
     }
@@ -226,6 +264,19 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         records[window]?.activity?.view?.setCursor(pixels, width, height, surfaceWidth, surfaceHeight, hotX, hotY, shape)
     }
 
+    // A name the desktop files know (their Icon=) shows that file's icon; else the largest buffer the app gave.
+    override fun onWindowIcon(window: Int, name: String, pixels: IntArray?, size: Int) {
+        val record = records[window] ?: return
+        record.clientIcon = AppCatalog(context).bitmapForIconName(name) ?: pixels?.let { IconBitmaps.fromPixels(it, size, ICON_PX) }
+        record.activity?.updateTaskDescription()
+    }
+
+    override fun onKeyboardCapture(window: Int, isCaptured: Boolean) {
+        val record = records[window] ?: return
+        record.isKeyboardCaptured = isCaptured
+        record.activity?.applyKeyboardCapture()
+    }
+
     override fun onPointerLock(window: Int, isLocked: Boolean) {
         records[window]?.activity?.view?.setPointerLocked(isLocked)
     }
@@ -261,6 +312,15 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
 
     /** The home of the container the window's app runs in: where the shared storage is for it. */
     fun homeOf(window: Int): String = AppCatalog(context).homeOfAppId(records[window]?.appId.orEmpty())
+
+    override fun onWindowIdleInhibit(window: Int, isInhibited: Boolean) {
+        val record = records[window] ?: return
+        record.isIdleInhibited = isInhibited
+        record.activity?.setIdleInhibited(isInhibited)
+    }
+
+    /** Whether a Linux app of [window] asked the screen to stay on (zwp_idle_inhibitor_v1). */
+    fun isIdleInhibited(window: Int): Boolean = records[window]?.isIdleInhibited ?: false
 
     override fun onInputPanel(window: Int, isShown: Boolean) {
         records[window]?.activity?.view?.onInputPanel(isShown)
@@ -325,7 +385,9 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
 
     companion object {
         private const val REOPEN_DELAY_MS = 1500L
+        private const val ICON_PX = 256
         private const val UNRESPONSIVE_MS = 8000L
+        private const val HANDLE_LOOKUP_MS = 2000L
         private const val X11_KILL = "/run/pc-x11/bin/pc-x11-kill"
         private val FULLSCREEN_REQUESTS = setOf(WindowRequest.FULLSCREEN, WindowRequest.EXIT_FULLSCREEN)
 

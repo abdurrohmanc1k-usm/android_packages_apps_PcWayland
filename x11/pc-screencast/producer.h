@@ -28,7 +28,8 @@ struct Shape {
 
 class Producer {
 public:
-    Producer(pw_main_loop* loop, int socket);
+    // `isCursorMetadata`: the pointer is not in the picture; its place and picture go in each buffer's SPA_META_Cursor.
+    Producer(pw_main_loop* loop, int socket, bool isCursorMetadata);
     ~Producer();
     Producer(const Producer&) = delete;
     Producer& operator=(const Producer&) = delete;
@@ -76,6 +77,10 @@ private:
     void onBuffer(const Message& message, std::vector<int>& fds);
     void onFrame(const Message& message);
     void onClear();
+    void onCursorImage(const Message& message, std::vector<int>& fds);
+    void onCursorMove(const Message& message);
+    void sendCursorOnly();
+    void writeCursor(pw_buffer* buffer) const;
     void connect();
     void announceFormats();
     void announceBuffers();
@@ -102,10 +107,24 @@ private:
     spa_source* tick_ = nullptr;
     spa_source* startTimer_ = nullptr;
     spa_source* signals_[2] = {};
+    // The pointer as Android last said (metadata casts): where it is and what it looks like.
+    struct Cursor {
+        int32_t x = 0;
+        int32_t y = 0;
+        bool isVisible = false;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        int32_t hotspotX = 0;
+        int32_t hotspotY = 0;
+        std::vector<uint8_t> pixels;  // RGBA, width * height * 4
+    };
+
     pw_stream_state state_ = PW_STREAM_STATE_UNCONNECTED;
     std::map<uint32_t, Slot> slots_;
     std::set<pw_buffer*> owned_;  // dequeued and not queued again: ours to fill
     Shape shape_;
+    bool isCursorMetadata_;
+    Cursor cursor_;
     bool isConnected_ = false;
     bool hasFormat_ = false;
     bool isDmabuf_ = false;

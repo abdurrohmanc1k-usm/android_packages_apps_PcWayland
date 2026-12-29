@@ -101,11 +101,11 @@ class AppWatchTest {
     }
 
     @Test
-    fun runningContainersAreWatchedOftenOthersRarely() {
-        val watch = AppWatch(runningPollMs = 5_000, idlePollMs = 30_000)
+    fun runningContainersAreWatchedNothingElse() {
+        val watch = AppWatch(runningPollMs = 5_000, unreachablePollMs = 30_000)
         assertEquals(5_000L, watch.nextDelayMs(listOf(stopped("arch"), running("debian"))))
-        assertEquals(30_000L, watch.nextDelayMs(listOf(stopped("arch"))))
-        assertEquals(30_000L, watch.nextDelayMs(emptyList()))
+        assertEquals(null, watch.nextDelayMs(listOf(stopped("arch"))))
+        assertEquals(null, watch.nextDelayMs(emptyList()))
         // pc-containerd could not be reached.
         assertEquals(30_000L, watch.nextDelayMs(null))
     }

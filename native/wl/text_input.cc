@@ -12,13 +12,6 @@
 
 namespace pcwl {
 
-struct TextInput::Binding {
-    TextInput* owner = nullptr;
-    wl_resource* resource = nullptr;
-    Surface* entered = nullptr;  // the surface of the last enter, until its leave
-    TextInputState state;
-};
-
 namespace {
 
 constexpr uint32_t kTextInputVersion = 2;
@@ -73,6 +66,40 @@ const struct zwp_text_input_v3_interface kTextInputImpl = {
     destroyRequest,     enable, disable, setSurroundingText, setTextChangeCause, setContentType,
     setCursorRectangle, commit, setAvailableActions, showInputPanel, hideInputPanel};
 
+bool wantsFocusV3(const TextInput::Binding& binding, const Surface& focus) {
+    return wl_resource_get_client(binding.resource) == focus.client();
+}
+
+void enterV3(TextInput::Binding& binding) {
+    binding.state.reset();
+    zwp_text_input_v3_send_enter(binding.resource, binding.entered->resource());
+}
+
+void leaveV3(TextInput::Binding& binding) {
+    zwp_text_input_v3_send_leave(binding.resource, binding.entered->resource());
+}
+
+void sendEditV3(TextInput::Binding& binding, const ImeEdit& edit, bool canSubmit) {
+    wl_resource* r = binding.resource;
+    if (edit.preedit) {
+        zwp_text_input_v3_send_preedit_string(r, edit.preedit->text.c_str(), edit.preedit->cursorBegin,
+                                              edit.preedit->cursorEnd);
+    }
+    if (!edit.commit.empty()) zwp_text_input_v3_send_commit_string(r, edit.commit.c_str());
+    if (edit.deleteBefore || edit.deleteAfter) {
+        zwp_text_input_v3_send_delete_surrounding_text(r, edit.deleteBefore, edit.deleteAfter);
+    }
+    uint32_t serial = binding.state.serial();
+    bool isActionSupported = wl_resource_get_version(r) >= ZWP_TEXT_INPUT_V3_ACTION_SINCE_VERSION;
+    if (edit.isSubmit && canSubmit && isActionSupported) {
+        zwp_text_input_v3_send_action(r, ZWP_TEXT_INPUT_V3_ACTION_SUBMIT, serial);
+    }
+    zwp_text_input_v3_send_done(r, serial);
+}
+
+const TextInput::Dialect kDialectV3 = {wantsFocusV3, enterV3, leaveV3, sendEditV3};
+
+
 void destroyBinding(wl_resource* r) {
     TextInput::Binding* binding = bindingOf(r);
     if (binding->owner) binding->owner->removeBinding(binding);
@@ -89,6 +116,7 @@ void getTextInput(wl_client* client, wl_resource* manager, uint32_t id, wl_resou
     auto* binding = new TextInput::Binding();
     binding->owner = static_cast<TextInput*>(wl_resource_get_user_data(manager));
     binding->resource = resource;
+    binding->dialect = &kDialectV3;
     wl_resource_set_implementation(resource, &kTextInputImpl, binding, destroyBinding);
     binding->owner->addBinding(binding);
 }
@@ -111,6 +139,7 @@ int32_t toPixels(int32_t logical, double density) { return int32_t(std::lround(l
 TextInput::TextInput(Seat& seat) : seat_(seat) {
     wl_global_create(seat.server().display(), &zwp_text_input_manager_v3_interface, kTextInputVersion, this,
                      bindManager);
+    createTextInputV1Global(seat.server().display(), this);
 }
 
 TextInput::~TextInput() {
@@ -119,7 +148,7 @@ TextInput::~TextInput() {
 
 void TextInput::addBinding(Binding* binding) {
     bindings_.push_back(binding);
-    if (focus_ && focus_->client() == wl_resource_get_client(binding->resource)) enter(*binding);
+    if (focus_ && binding->dialect->wantsFocus(*binding, *focus_)) enter(*binding);
 }
 
 void TextInput::removeBinding(Binding* binding) {
@@ -131,8 +160,13 @@ void TextInput::removeBinding(Binding* binding) {
 
 void TextInput::enter(Binding& binding) {
     binding.entered = focus_;
+    binding.dialect->enter(binding);
+}
+
+void TextInput::leave(Binding& binding) {
+    binding.dialect->leave(binding);
+    binding.entered = nullptr;
     binding.state.reset();
-    zwp_text_input_v3_send_enter(binding.resource, focus_->resource());
 }
 
 void TextInput::setFocus(Surface* surface, WindowId window) {
@@ -140,21 +174,21 @@ void TextInput::setFocus(Surface* surface, WindowId window) {
     if (active_) report(TextInputFields{});
     active_ = nullptr;
     for (Binding* binding : bindings_) {
-        if (!binding->entered) continue;
-        zwp_text_input_v3_send_leave(binding->resource, binding->entered->resource());
-        binding->entered = nullptr;
-        binding->state.reset();
+        if (binding->entered) leave(*binding);
     }
     focus_ = surface;
     window_ = surface ? window : 0;
     if (!surface) return;
     for (Binding* binding : bindings_) {
-        if (wl_resource_get_client(binding->resource) == surface->client()) enter(*binding);
+        if (binding->dialect->wantsFocus(*binding, *surface)) enter(*binding);
     }
 }
 
 // The surface is going away: no leave can name it any more.
 void TextInput::onSurfaceGone(Surface& surface) {
+    for (Binding* binding : bindings_) {
+        if (binding->activated && surface.isAncestorOf(binding->activated)) binding->activated = nullptr;
+    }
     if (!focus_ || !surface.isAncestorOf(focus_)) return;
     if (active_) report(TextInputFields{});
     active_ = nullptr;
@@ -180,6 +214,24 @@ void TextInput::onCommitted(Binding& binding, bool isChanged) {
     active_ = nullptr;
     report(fields);
 }
+
+// v1 activate: the text input names the surface itself, which may not have the keyboard yet.
+void TextInput::onActivated(Binding& binding, Surface& surface) {
+    if (binding.entered) leave(binding);
+    binding.activated = &surface;
+    if (!focus_ || !binding.dialect->wantsFocus(binding, *focus_)) return;
+    enter(binding);
+}
+
+void TextInput::onDeactivated(Binding& binding) {
+    binding.activated = nullptr;
+    if (!binding.entered) return binding.state.disable();
+    binding.state.disable();
+    onCommitted(binding, true);
+    leave(binding);
+}
+
+void TextInput::onTextReset(Binding& binding) { binding.state.setTextChangeCause(1); }
 
 void TextInput::onInputPanel(Binding& binding, bool isShown) {
     if (!focus_ || binding.entered != focus_ || seat_.inputMethod().isAvailable()) return;
@@ -233,20 +285,7 @@ void TextInput::reportToAndroid(const TextInputFields& fields, bool isNewField) 
 
 void TextInput::sendEdit(WindowId window, const ImeEdit& edit) {
     if (!active_ || window != window_ || !active_->entered) return;
-    wl_resource* r = active_->resource;
-    if (edit.preedit) {
-        zwp_text_input_v3_send_preedit_string(r, edit.preedit->text.c_str(), edit.preedit->cursorBegin,
-                                              edit.preedit->cursorEnd);
-    }
-    if (!edit.commit.empty()) zwp_text_input_v3_send_commit_string(r, edit.commit.c_str());
-    if (edit.deleteBefore || edit.deleteAfter) {
-        zwp_text_input_v3_send_delete_surrounding_text(r, edit.deleteBefore, edit.deleteAfter);
-    }
-    uint32_t serial = active_->state.serial();
-    bool canSubmit = wl_resource_get_version(r) >= ZWP_TEXT_INPUT_V3_ACTION_SINCE_VERSION &&
-                     active_->state.current().canSubmit();
-    if (edit.isSubmit && canSubmit) zwp_text_input_v3_send_action(r, ZWP_TEXT_INPUT_V3_ACTION_SUBMIT, serial);
-    zwp_text_input_v3_send_done(r, serial);
+    active_->dialect->sendEdit(*active_, edit, active_->state.current().canSubmit());
 }
 
 }  // namespace pcwl

@@ -14,6 +14,8 @@ constexpr uint32_t kMessageBuffer = 1;   // Android: a buffer of its pool, once,
 constexpr uint32_t kMessageFrame = 2;    // Android: the slot holds a new frame, its GPU work done
 constexpr uint32_t kMessageRelease = 3;  // pc-screencast: done with the slot, Android may draw in it again
 constexpr uint32_t kMessageClear = 4;    // Android: every slot is gone (the size changed); new ones follow
+constexpr uint32_t kMessageCursorImage = 5;  // Android: the pointer's picture (one memfd plane); hotspot in offsets[0..1]
+constexpr uint32_t kMessageCursorMove = 6;   // Android: the pointer is at (width, height) as int32; format 1 while visible
 constexpr uint32_t kMaxPlanes = 4;
 
 struct Message {

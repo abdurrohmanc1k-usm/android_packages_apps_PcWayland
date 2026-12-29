@@ -104,7 +104,7 @@ int onStart(sd_bus_message* m, void* userdata, sd_bus_error*) {
     found->second.id = id;
     JsonObject line;
     line.text("type", "portal.remote_start").number("id", int64_t(id)).text("app_id", found->second.appId);
-    line.flag("keyboard", true);
+    line.flag("keyboard", true).text("parent_window", parent);
     std::string path = session;
     return remotes.portal.askThen(m, handle, id, line, [&remotes, path](sd_bus_message* call, uint32_t response,
                                                                          const Fields&) {

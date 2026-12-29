@@ -38,6 +38,13 @@ class FileBridge(private val context: Context) {
         document to "$home/${DocumentsContract.getDocumentId(document).substringAfter(':')}"
     }.onFailure { Log.w(TAG, "new file for a Linux app: ${it.message}") }.getOrNull()
 
+    /** As [createFile], for a file that is the same one every time: the one made before goes first. */
+    fun replaceFile(folder: List<String>, type: String, name: String, home: String): Pair<Uri, String>? {
+        val existing = documentOf((folder + OpenWith.safeNameOf(name)).joinToString("/"))
+        runCatching { DocumentsContract.deleteDocument(context.contentResolver, existing) }
+        return createFile(folder, type, name, home)
+    }
+
     private fun storagePathOf(uri: Uri): String? = PATH_READERS[uri.scheme]?.invoke(this, uri)
 
     private fun pathOfContent(uri: Uri): String? {

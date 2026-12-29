@@ -25,6 +25,8 @@ object NativeCompositor {
         fun onWindowUnmapped(window: Int)
         // The host pid of the window's client, asked with nativeAskClientPid (0 when unknown).
         fun onWindowClientPid(window: Int, pid: Int)
+        // The window nativeAskHandleWindow's [ticket] asked for (0: no window has that xdg-foreign handle).
+        fun onHandleWindow(ticket: Int, window: Int) {}
         fun onWindowRequest(window: Int, request: WindowRequest)
         // xdg_toplevel.set_fullscreen named the output of Android display [displayId]: the window goes there.
         fun onWindowDisplayRequest(window: Int, displayId: Int) {}
@@ -36,10 +38,17 @@ object NativeCompositor {
         // or (shape not 0) the wp_cursor_shape_device_v1.shape the client asked for, which has no image.
         fun onCursor(window: Int, pixels: IntArray?, width: Int, height: Int, surfaceWidth: Int, surfaceHeight: Int, hotX: Int, hotY: Int, shape: Int)
         fun onPointerLock(window: Int, isLocked: Boolean)
+        // xdg_toplevel_icon_v1: the icon the app gave the window (a name, and the pixels of its largest buffer, ARGB,
+        // [size] on a side), or neither when it took it back.
+        fun onWindowIcon(window: Int, name: String, pixels: IntArray?, size: Int) {}
+        // zwp_keyboard_shortcuts_inhibitor_v1: the window keeps the system's shortcuts while [isCaptured].
+        fun onKeyboardCapture(window: Int, isCaptured: Boolean) {}
         // The text field of the window's focused surface changed (zwp_text_input_v3), and the client asked
         // for the on-screen keyboard to show or hide.
         fun onTextInput(window: Int, field: TextFieldReport) {}
         fun onInputPanel(window: Int, isShown: Boolean) {}
+        // A surface of the window holds a zwp_idle_inhibitor_v1 (a video is playing): the screen stays on.
+        fun onWindowIdleInhibit(window: Int, isInhibited: Boolean) {}
 
         // A Linux app started a drag in the window: [types] it offers (Wayland MIME types), and the text and
         // the file list (text/uri-list) it gave, which an Android app that takes the drop receives.
@@ -71,14 +80,14 @@ object NativeCompositor {
 
     /** What the clipboard carries; the codes are the native side's ClipKind. */
     enum class ClipKind(val code: Int) {
-        Text(0), Image(1), Files(2);
+        Text(0), Image(1), Files(2), Html(3), ImageJpeg(4), ImageWebp(5), ImageGif(6);
 
         companion object {
             fun of(code: Int) = entries.firstOrNull { it.code == code }
         }
     }
 
-    /** A Linux app copied something (text as UTF-8, or a PNG), on the main thread. */
+    /** A Linux app copied something (text as UTF-8, a picture as its own file bytes, HTML packed by ClipHtml), on the main thread. */
     fun interface ClipboardListener {
         fun onClipboard(kind: ClipKind, data: ByteArray)
     }
@@ -122,6 +131,9 @@ object NativeCompositor {
     fun onWindowClientPid(window: Int, pid: Int) = onMain { onWindowClientPid(window, pid) }
 
     @JvmStatic
+    fun onHandleWindow(ticket: Int, window: Int) = onMain { onHandleWindow(ticket, window) }
+
+    @JvmStatic
     fun onWindowRequest(window: Int, request: Int) {
         val known = WindowRequest.of(request) ?: return
         onMain { onWindowRequest(window, known) }
@@ -144,6 +156,13 @@ object NativeCompositor {
     @JvmStatic
     fun onPointerLock(window: Int, isLocked: Boolean) = onMain { onPointerLock(window, isLocked) }
 
+    @JvmStatic
+    fun onWindowIcon(window: Int, name: ByteArray, pixels: IntArray?, size: Int) =
+        onMain { onWindowIcon(window, name.decodeToString(), pixels, size) }
+
+    @JvmStatic
+    fun onKeyboardCapture(window: Int, isCaptured: Boolean) = onMain { onKeyboardCapture(window, isCaptured) }
+
     /** The cursor rectangle is in window pixels, width -1 when the client sends none. */
     @JvmStatic
     fun onTextInput(
@@ -157,6 +176,9 @@ object NativeCompositor {
 
     @JvmStatic
     fun onInputPanel(window: Int, isShown: Boolean) = onMain { onInputPanel(window, isShown) }
+
+    @JvmStatic
+    fun onWindowIdleInhibit(window: Int, isInhibited: Boolean) = onMain { onWindowIdleInhibit(window, isInhibited) }
 
     @JvmStatic
     fun onKeyMonitor(container: ByteArray, isReleased: Boolean, state: Int, keysym: Int, unichar: Int, keycode: Int) =
@@ -251,10 +273,14 @@ object NativeCompositor {
         window: Int, displayId: Int, x: Int, y: Int, workLeft: Int, workTop: Int, workRight: Int, workBottom: Int,
     )
     @JvmStatic external fun nativeFocus(window: Int, isFocused: Boolean)
+
+    /** The system took the window's keyboard capture back: the client's shortcuts inhibitor goes inactive. */
+    @JvmStatic external fun nativeKeyboardCaptureEnded(window: Int)
     @JvmStatic external fun nativeStates(window: Int, isMaximized: Boolean, isFullscreen: Boolean, isSuspended: Boolean)
     @JvmStatic external fun nativeClose(window: Int)
     @JvmStatic external fun nativeForceClose(window: Int)
     @JvmStatic external fun nativeAskClientPid(window: Int)
+    @JvmStatic external fun nativeAskHandleWindow(ticket: Int, handle: String)
     @JvmStatic external fun nativeMotion(window: Int, x: Float, y: Float, timeMs: Long)
     @JvmStatic external fun nativeButton(window: Int, button: Int, isPressed: Boolean, timeMs: Long)
     @JvmStatic external fun nativeAxis(window: Int, axis: Int, value: Float, value120: Int, source: Int, timeMs: Long)
@@ -264,6 +290,9 @@ object NativeCompositor {
     @JvmStatic external fun nativeKey(window: Int, code: Int, isPressed: Boolean, timeMs: Long)
     @JvmStatic external fun nativeSetKeymap(table: IntArray)
     @JvmStatic external fun nativeSetDensity(density: Float)
+
+    /** Android's keyboard repeat changed: keys per second (0: none) and the delay before the first repeat, in ms. */
+    @JvmStatic external fun nativeSetKeyRepeat(rate: Int, delayMs: Int)
 
     /** One Android display, added or changed: pixels, density, refresh rate and where it sits among the others in dp. */
     @JvmStatic external fun nativeSetDisplay(

@@ -1,7 +1,7 @@
 // pc-portal: the container session's xdg-desktop-portal backend (org.freedesktop.impl.portal.desktop.capivaos
 // on the session bus), chosen by the distro's xdg-desktop-portal through the bundle's capivaos.portal and
 // capivaos-portals.conf (XDG_DESKTOP_PORTAL_DIR). What needs Android (the document picker, screenshots,
-// screen casts, printing, keeping the screen on, global shortcuts, typing for an app, its look) goes over PcWayland's bridge, service "portal"
+// screen casts, printing, keeping the screen on, global shortcuts, typing for an app, email, who the person is, the wallpaper, its look) goes over PcWayland's bridge, service "portal"
 // (packages/apps/PcWayland/BRIDGE.md); notifications go to pc-notifications, links to xdg-open.
 // pc-containerd starts it with the session (piece "portal").
 #pragma once
@@ -54,6 +54,8 @@ public:
 
     // The interfaces' share (one file each).
     int addInterface(const char* interface, const sd_bus_vtable* vtable, void* userdata);
+    // The same at another object path (org.freedesktop.ScreenSaver lives at two).
+    int addInterfaceAt(const char* path, const char* interface, const sd_bus_vtable* vtable, void* userdata);
     void onAndroid(const std::string& type, AndroidHandler handler) { handlers_[type] = std::move(handler); }
     // Run on every new hello: what Android forgot with the last connection goes again.
     void onAndroidReady(std::function<void()> handler) { readyHandlers_.push_back(std::move(handler)); }
@@ -65,8 +67,12 @@ public:
     // org.freedesktop.impl.portal.Request meanwhile; its Close answers 1.
     int ask(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line, ResultsWriter writer,
             int fd = -1);
+    // The same with several files (the bridge carries 4 a line at most).
+    int askWithFiles(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line, ResultsWriter writer,
+                     const std::vector<int>& fds);
     // The same, with Android's answer handed to `then` instead of replying with it at once.
-    int askThen(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line, AnswerHandler then);
+    int askThen(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line, AnswerHandler then,
+               int fd = -1);
     // While an AnswerHandler runs: the answer's file `index`, now the caller's; -1 when there is none.
     int takeAnswerFd(size_t index) { return bridge_.takeLineFd(index); }
     // A line Android needs no answer to; false when it is not there.
@@ -77,6 +83,11 @@ public:
                       const char* interface = "org.freedesktop.impl.portal.Request");
     // Runs the handle's onClose once (as its Close would) and drops the object in tidy().
     void closeHandle(const std::string& handle);
+    // Work an interface does on every pass of the main loop (`keep`), and when the next pass is due (`msUntilNext`:
+    // -1 when it needs none), for what is not a bus or bridge event (connecting again).
+    void onKeep(std::function<void()> keep, std::function<int()> msUntilNext) {
+        keeps_.push_back({std::move(keep), std::move(msUntilNext)});
+    }
     // More fds for the main loop's poll, each with what to do on its events.
     void watch(int fd, FdHandler handler) { watched_[fd] = std::move(handler); }
     void unwatch(int fd) { watched_.erase(fd); }
@@ -86,7 +97,7 @@ public:
     // The main loop's share.
     void keepBridge();
     void tidy();
-    int msUntilWork() const { return bridge_.msUntilRetry(); }
+    int msUntilWork() const;
     int bridgeFd() const { return bridge_.fd(); }
     void onBridgeEvents(short revents) { bridge_.onEvents(revents); }
     std::vector<int> watchedFds() const;
@@ -99,6 +110,10 @@ private:
         ResultsWriter writer;
         uint64_t connection;
         AnswerHandler then;
+    };
+    struct Keep {
+        std::function<void()> keep;
+        std::function<int()> msUntilNext;
     };
     struct Handle {
         sd_bus_slot* slot = nullptr;
@@ -125,21 +140,30 @@ private:
     std::map<uint64_t, Pending> pending_;
     std::map<std::string, Handle> handles_;
     std::map<int, FdHandler> watched_;
+    std::vector<Keep> keeps_;
 };
 
 // Each interface of the backend; the order is the portal file's.
 int addAccess(Portal& portal);
+int addAccount(Portal& portal);
 int addAppChooser(Portal& portal);
 int addBackground(Portal& portal);
+int addEmail(Portal& portal);
 int addFileChooser(Portal& portal);
 int addGlobalShortcuts(Portal& portal);
+int addGeoclue(Portal& portal);
 int addInhibit(Portal& portal);
 int addNotification(Portal& portal);
 int addPrint(Portal& portal);
 int addRemoteDesktop(Portal& portal);
 int addScreenCast(Portal& portal);
+int addScreenSaver(Portal& portal);
 int addScreenshot(Portal& portal);
 int addSettings(Portal& portal);
+int addWallpaper(Portal& portal);
+
+// The line Android takes as a wake lock (BRIDGE.md portal.inhibit): shared by the portal's Inhibit and the ScreenSaver's.
+std::string buildInhibitLine(uint64_t id, bool isIdle, bool isSuspend, const char* appId, const char* reason);
 
 // a{sv} options: each key with a reader runs it (the message at the value's variant); the others are skipped.
 using OptionReaders = std::map<std::string, std::function<int(sd_bus_message* m)>>;

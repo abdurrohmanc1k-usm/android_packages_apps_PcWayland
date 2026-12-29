@@ -277,7 +277,15 @@ void Presenter::onTextInput(WindowId window, const TextInputReport& report) { br
 
 void Presenter::onInputPanel(WindowId window, bool isShown) { bridge_.onInputPanel(window, isShown); }
 
+void Presenter::onWindowIdleInhibit(WindowId window, bool isInhibited) {
+    bridge_.onWindowIdleInhibit(window, isInhibited);
+}
+
 void Presenter::onPointerLock(WindowId window, bool isLocked) { bridge_.onPointerLock(window, isLocked); }
+
+void Presenter::onWindowIcon(WindowId window, const WindowIcon& icon) { bridge_.onWindowIcon(window, icon); }
+
+void Presenter::onKeyboardCapture(WindowId window, bool isCaptured) { bridge_.onKeyboardCapture(window, isCaptured); }
 
 Presenter::Node& Presenter::nodeFor(WindowLayers& window, const NodeState& state, ASurfaceControl* host) {
     auto found = window.nodes.find(state.id);

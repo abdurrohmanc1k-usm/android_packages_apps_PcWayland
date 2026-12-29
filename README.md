@@ -81,7 +81,11 @@ Linux screen reader (Orca) can run in a container.
    "Self-decorated windows"). A toplevel with a parent (`xdg_toplevel.set_parent`: dialogs, such as
    GTK's transient and modal windows) is started by its parent's Activity, on the parent's display
    (`setLaunchDisplayId`), centered over the parent's task; started from the service, the system would
-   put it on the display of whichever of our windows was on top.
+   put it on the display of whichever of our windows was on top. `zxdg_imported_v2.set_parent_of` (xdg-foreign,
+   GTK and Qt dialogs of another process or of a portal) takes the same path (`XdgToplevel::setParentToplevel`), so
+   an imported parent makes the child a dialog of the exported toplevel. A dialog that asked for `xdg_dialog_v1.set_modal`
+   and is mapped blocks its parent: the parent's pointer, touch, wheel and keys are dropped (a click or touch there
+   raises the dialog) and giving the parent the focus brings the dialog forward (`Server::modalOf`).
 3. The Activity's content is a `WaylandView` (a `SurfaceView` above the window). Its `SurfaceControl`
    goes to native code (`ASurfaceControl_fromJava`) and becomes the parent of the window's layers. Its
    size becomes the next configure (logical size = pixels / density); focus, fullscreen and stopped
@@ -91,8 +95,19 @@ Linux screen reader (Orca) can run in a container.
    `TaskFit` resizes the freeform task by the difference (`AppTask.moveTaskTo`, top left corner kept), so
    the frame matches the content instead of showing a black band at the right and bottom. Maximized and
    full screen windows are left alone.
-4. Title and app id (`set_title`, `set_app_id`) become the task description; the icon is the one the
-   app's desktop file names (looked up by app id).
+4. Title and app id (`set_title`, `set_app_id`) become the task description. The icon is the one the app gave the
+   window with `xdg_toplevel_icon_v1` while it has one (AppImages, Wine and Proton games, Python, Java and Electron
+   apps whose app id matches no desktop file): a name that a desktop file of the catalog uses as its `Icon=` (or as
+   its id) shows that file's icon, else the largest of the shm buffers it added, copied when it is added because the
+   client may free the buffer (up to 512 pixels, scaled to 256 for the task). `set_icon` is applied on the next commit;
+   a null or empty icon puts the desktop file's icon back, looked up by app id. The app's own icon wins over the
+   desktop file's, as the protocol describes the reset.
+   While a client's `zwp_keyboard_shortcuts_inhibitor_v1` is active (its window has the keyboard) the Activity turns
+   on Android's keyboard capture (`WindowManager.LayoutParams.setKeyboardCaptureEnabled`, permission
+   `CAPTURE_KEYBOARD`, normal level): Alt+Tab, Meta and Ctrl+Alt reach the app, as virtual machine and remote desktop
+   windows want. Capture ends with the inhibitor, when the window loses the keyboard or is destroyed; if the system
+   turns it off the client gets `inactive` until the window has the keyboard again. A long press of Esc is the
+   system's way out (it closes the task).
 5. Unmapping or destroying the toplevel finishes the Activity. A user close never removes the task first:
    `WindowActivity` declares `org.lineageos.window.PROPERTY_HANDLES_CLOSE_REQUEST`, so frameworks/base
    (`AppCloseRequest`, used by Shell's `DesktopTasksController.closeTask` and `ActivityTaskManagerService.removeTask`)
@@ -242,10 +257,16 @@ nothing, and the US layout as Group2 when the layout types letters but no Latin 
 shortcuts up in) and compiled with the tree's libxkbcommon. Ctrl+Space is not sent to the client:
 KeyGestureController switches the language only with keys the focused window leaves unhandled, and the new
 layout reaches the client as a new keymap. Key repeats are the client's (`repeat_info`), with Android's
-delay and rate (Settings > Keyboard: `key_repeat_timeout`, `key_repeat_delay`, `key_repeat_enabled`) as they are
-when the compositor starts; a change reaches the apps at the next login. Android's system keys never reach the
-apps, and neither does Print Screen: Android takes it for its screenshot only when the focused window leaves it
+delay and rate (Settings > Keyboard: `key_repeat_timeout`, `key_repeat_delay`, `key_repeat_enabled`). `SettingsSync`
+watches them, and a change reaches the open apps at once (`NativeCompositor.nativeSetKeyRepeat`, `Seat::sendRepeatInfo`:
+`repeat_info` again to every bound keyboard of version 4 or later; an input method's keyboard grab keeps what it got). Android's system keys never reach the
+apps, except Menu (the context menu key) and the media keys (play/pause, next, previous, stop), which go to the
+Linux client as their evdev codes and only while its window has the focus (there is no MPRIS bridge). Print Screen
+stays with Android too: Android takes it for its screenshot only when the focused window leaves it
 unhandled (`KeyGestureController`'s last stage), so `WindowActivity` leaves it to Android.
+`CompositorService` is a foreground service (type `specialUse`, a minimum-importance "Linux apps are running"
+notification) while a Linux window is open, so Android does not kill it under memory pressure and close every
+Linux window. `WindowHub` enters the foreground when the first window maps and leaves it when the last one closes.
 A locked pointer (`zwp_locked_pointer_v1`) becomes Android pointer capture and relative motion, and gets no absolute
 motion while locked. The hover exit Android sends when capture starts (the mouse reset) is not a pointer leave.
 Android also ends the hover before a touchpad's two-finger scroll or pinch and starts it again after, with the pointer
@@ -288,7 +309,7 @@ Android gives a pad's buttons as keys.
 **Text input** (`zwp_text_input_manager_v3` 2, `native/wl/text_input.cc`, `WaylandIme`): Android's input
 method (the on-screen keyboard, Gboard, CJK input methods, a hardware keyboard through an input method) types
 into Linux apps that use text-input v3: GTK 3 and 4, Qt 6 (`QT_IM_MODULE=wayland` or unset), Chromium and
-Electron with `--enable-wayland-ime --wayland-text-input-version=3`. The text-input focus follows the keyboard
+Electron with `--enable-wayland-ime --wayland-text-input-version=3` (without flags they use v1, below). The text-input focus follows the keyboard
 focus. When the focused surface commits an enabled text input, the compositor reports it to its window
 (`TextInputReport`): `WaylandView` becomes a text editor (`onCheckIsTextEditor`, `onCreateInputConnection`),
 the content hint and purpose become the `EditorInfo` (`core/TextInput.kt`, `TextInputMapping`: email, URL,
@@ -305,6 +326,20 @@ The client's surrounding text answers `getTextBeforeCursor`, `getTextAfterCursor
 to window pixels) goes to `updateCursorAnchorInfo`, which places the candidates of CJK input methods and a
 floating keyboard. `show_input_panel` and `hide_input_panel` show and hide the keyboard. A disable hides it
 after 150 ms, so moving from one field to the next keeps it up. One text input is served at a time.
+
+**Text input v1** (`zwp_text_input_manager_v1` 1, `native/wl/text_input_v1.cc`): Chromium and Electron (VS Code,
+Slack, Discord, Obsidian) use it with no flags, so their text fields get Android's keyboard and input methods
+like the v3 apps, through the same `WaylandIme`. `activate` names the surface (and seat) itself: the text input
+is served once that surface, or one inside its tree, has the keyboard, and `enter` goes out then; `deactivate`,
+or the surface losing the keyboard, sends `leave`. `commit_state` plays `commit` (the serial it carries is the
+one the events send back), `show_input_panel` and `hide_input_panel` show and hide the keyboard, `reset` tells
+Android the text changed outside, and with no `set_content_type` the default hints (completion, correction,
+capitalization) apply. v1's content purposes are mapped to v3's (date, time, datetime and terminal move up by one
+for `pin`). What the input method does goes out as `delete_surrounding_text` and `commit_string`, and the
+composing text as `preedit_cursor`, `preedit_styling` (underlined) and `preedit_string`. Enter and Backspace are
+real keys from the keyboard (the v1 text input has no submit action, so Android sends its Enter key; the
+`keysym` event is not used). `set_preferred_language`, `invoke_action` and the language, text direction and
+`modifiers_map` events are accepted and ignored. v1 and v3 apps share the one served text input.
 
 **Wayland input methods** (`zwp_input_method_manager_v2` 1 and `zwp_virtual_keyboard_manager_v1` 1,
 `native/wl/input_method.cc`, `native/wl/virtual_keyboard.cc`): an input method running inside the container
@@ -365,10 +400,13 @@ from more than one container ("Chromium (Flatpak) (arch)"). Each entry has its o
 `StartupWMClass`, keep their own window icon. pc-containerd looks for an icon first in the folders the entry itself
 comes from (Flatpak's exports for a Flatpak entry, the others for the rest) and only then in all of them.
 
-pc-containerd has no change signal, so the service looks again on its own thread
-(`core/AppWatch.kt`): `list` every 5 s while a container runs and every 30 s otherwise; `apps` only for
-the running containers, for a container seen for the first time and once more right after a container
-stops (stopped containers cannot install anything, so their list is remembered). The launcher is
+pc-containerd has no change signal (its `PROTOCOL.md` has no event for desktop files), so the service looks again
+on its own thread (`core/AppWatch.kt`): `list` every 5 s while a container runs, and nothing at all while none runs
+(every 30 s while the daemon cannot be reached). The looks start again when a container may have started: a session
+in a container says hello on the bridge (`LinuxBridgeService`), or `LaunchActivity` starts a stopped container
+(`CompositorService.wakeAppWatch`). `apps` is asked only for the running containers, for a container seen for the
+first time and once more right after a container stops (stopped containers cannot install anything, so their list
+is remembered). The launcher is
 touched only when the list of apps differs from the last one, and a container that could not be read
 keeps its entries. The app holds `UNLIMITED_SHORTCUTS_API_CALLS` (a signature permission) so these
 updates are not cut by ShortcutManager's daily limit for background apps. Launching asks pc-containerd to `exec` the app's command in
@@ -404,6 +442,25 @@ another network, keeps working on a hotspot or a new Wi-Fi. The same request car
 containers' "follow the VPN" switch in Terminal says so, as for an app started from a Terminal shell. It also starts PcTerminal's `NetworkPolicyService` (exported behind the
 signature permission `RUN`), which keeps applying VPN changes while the containers run.
 
+**Opening progress.** A click does not leave the person guessing: `LaunchNotice` shows a silent notification
+"Opening <app>..." with the app's icon from the click until the app's first window maps (matched by its
+app_id like the window's icon, `LaunchProgress`), or for 60 seconds at most. "Starting Linux..." replaces it
+while the container comes up. A second click on an app that is still opening starts nothing, unless its desktop
+file says `SingleMainWindow=false` (the daemon's `multi_window`, `apps` version 2), or the launch carries files or an
+action.
+
+**An app that closes while opening.** `LaunchActivity` starts the container on one connection, then runs each command
+with `exec` and `"track":true` on a connection of its own (`DaemonClient.execTracked`) and keeps it open: pc-containerd
+answers with a launch id and, when the command ends within 120 s, an `exit` event on that connection with its status,
+signal and the end of its stderr (`awaitExit`, PROTOCOL.md). A connection that breaks before then asks `launch_status`
+on a new one (waiting up to 10 s). When the command ended with an error (a status other than 0, or a signal) and no
+window of the app mapped yet, `LaunchNotice` replaces "Opening <app>..." with "<app> closed while opening", the last
+lines of its stderr as the text and a Details button: `LaunchErrorActivity` shows up to 40 lines, selectable, with Copy.
+A status of 0 is not an error: launchers such as VS Code's `code` hand over to another process and end at once, and an
+app that is already running passes the request to its first copy; the notice then waits for the window as before. An
+error after the first window mapped is the app's own business and shows nothing. A daemon that does not follow
+launches (no `launch` in the reply) is not waited for.
+
 **Terminal apps.** An entry with `Terminal=true` (htop, vim, mc) is listed too and opens in a new Terminal tab:
 `LaunchActivity` starts PcTerminal's `RunActivity` (signature permission `org.lineageos.pcterminal.permission.RUN`)
 with the container, the argv and the folder; the tab closes when the program ends.
@@ -421,6 +478,22 @@ user, `FLATPAK_USER_DIR`), with `DEBIAN_FRONTEND=noninteractive`. The notificati
 manager's last line while it works; a pty gives no exit status, so success is the package no longer owning
 the entry. The launcher is refreshed at once. Entries of the home (`source` `"user"`: Wine, hand-made) have
 no package and offer no Uninstall.
+
+### Installing packages
+
+A .deb, .rpm, .flatpakref or .AppImage opened from Android (Files, Chrome's downloads) offers "Install with
+Linux": `InstallActivity` takes `application/vnd.debian.binary-package`, `application/x-rpm`,
+`application/x-redhat-package-manager`, `application/vnd.flatpak.ref` and `application/vnd.appimage`, and files by
+extension for senders that give a generic type. It asks which container when there are several, puts the file
+where the container reads it (`FileBridge`, as Open with) and reads the package in the container with a pty
+(`core/LinuxInstall.kt`): `dpkg-deb -f` (needs `apt-get`), `rpm -qp` (then `dnf`, else `zypper`), the `Name=` of
+the .flatpakref (needs `flatpak`). A container whose distro cannot install the file says so. After a confirmation
+naming the package and the container, `Installer` runs, as root, `apt-get install -y`, `dnf install -y`,
+`zypper --non-interactive --no-gpg-checks install` or `flatpak install -y --noninteractive --system`, with
+`DEBIAN_FRONTEND=noninteractive` and the current name servers, and shows the manager's last line in a
+notification. The exit status is printed by a wrapper (`PCEXIT`), so the notification says whether it worked and
+the launcher is refreshed. An AppImage is copied to `~/Applications` of the container's user, made executable
+(`chmod +x`), and a desktop entry `appimage-<file>.desktop` is written to `~/.local/share/applications`.
 
 ### Open with Linux apps
 
@@ -467,17 +540,16 @@ for the newest 64 and work once (`native/core/activation_tokens.cc`).
 Its clipboard (`CLIPBOARD`) goes through `wl_data_device_manager` (see "Clipboard"), so copy and paste work
 between X11 apps, Wayland apps and Android.
 
-Optional protocols it can use that are not offered: `zwp_primary_selection_device_manager_v1` (the
-middle-click selection stays inside each app), `zxdg_exporter_v2` (xdg-foreign: windows of
+Optional protocols it can use that are not offered: `zxdg_exporter_v2` (xdg-foreign: windows of
 one app across clients) and `wp_linux_drm_syncobj_manager_v1`
 (explicit sync), and `wl_drm` (Mesa's old buffer protocol; Xwayland's glamor is expected to take the
 GPU from linux-dmabuf's feedback instead, and falls back to drawing in software when it cannot).
 
 ### Clipboard
 
-Copy in an Android app, paste in a Linux app (Wayland or X11), and the other way round. Text and pictures
-(PNG) travel, and so do files (see "Files on the clipboard"); anything else a Linux app offers (HTML) stays
-between Linux apps.
+Copy in an Android app, paste in a Linux app (Wayland or X11), and the other way round. Text, rich text (HTML)
+and pictures (PNG, JPEG, WebP, GIF) travel, and so do files (see "Files on the clipboard"); anything else a Linux
+app offers stays between Linux apps. `wl-copy`, `wl-paste`, CopyQ and cliphist work too (see "Data control").
 
 ```
 Android ClipboardManager ◄─► ClipboardSync ◄─JNI─► Selection (native/wl/selection.cc) ◄─► wl_data_device
@@ -486,17 +558,20 @@ Android ClipboardManager ◄─► ClipboardSync ◄─JNI─► Selection (nati
 ```
 
 - **Android to Linux.** `ClipboardSync` listens for primary clip changes, and also reads the clip each time a
-  Linux window gets focus. Text goes as UTF-8, a picture as PNG (other image types are decoded and
-  re-encoded). `Selection::setAndroidClip` replaces the selection (a Linux app that held it gets
+  Linux window gets focus. Text goes as UTF-8, rich text as HTML with its plain text (`ClipData` `htmlText`), a
+  picture as it is when it is PNG, JPEG, WebP or GIF (any other type is decoded and re-encoded as PNG). `Selection::setAndroidClip` replaces the selection (a Linux app that held it gets
   `cancelled`) and the keyboard-focused client's `wl_data_device` gets a `wl_data_offer` with
-  `text/plain;charset=utf-8`, `text/plain`, `UTF8_STRING`, `TEXT`, `STRING` (or `image/png`). Other clients get
+  `text/plain;charset=utf-8`, `text/plain`, `UTF8_STRING`, `TEXT`, `STRING` (plus `text/html` for rich text), or
+  the picture's own type (`image/png`, `image/jpeg`, `image/webp`, `image/gif`). Other clients get
   it when they get focus, as the protocol wants. `wl_data_offer.receive` writes the bytes into the app's pipe
   without blocking the compositor.
 - **Linux to Android.** When an app sets the selection, the compositor reads the best format it offers
-  (text before picture) through a pipe on the event loop, at most 256 KiB of text (Android's binder carries
-  the clip) or 16 MiB of picture, and gives up after 5 seconds. `ClipboardSync` sets it as the primary clip;
-  a picture is saved in the cache and served by `ClipProvider` (a content URI the clipboard grants to the app
-  that pastes). When the app that copied exits, its last content stays selected for the others.
+  (text before picture, and `text/html` before its plain text) through a pipe on the event loop, at most 256 KiB
+  of text or HTML (Android's binder carries the clip) or 16 MiB of picture, and gives up after 5 seconds. A
+  copy that offers HTML and plain text is read twice, so the Android clip has both. A picture that comes with
+  HTML only to show it (a browser's "copy image") stays a picture. `ClipboardSync` sets it as the primary clip;
+  a picture is saved in the cache with its own extension and served by `ClipProvider` (a content URI the
+  clipboard grants to the app that pastes). When the app that copied exits, its last content stays selected for the others.
 - **No loops.** A clip set from Linux carries `FROM_LINUX` in its description and is skipped by the listener;
   the compositor also ignores a clip equal to what the selection already holds.
 - **Permissions.** `READ_CLIPBOARD_IN_BACKGROUND` (signature|role, granted to this platform-signed app)
@@ -505,7 +580,18 @@ Android ClipboardManager ◄─► ClipboardSync ◄─JNI─► Selection (nati
   Writing the clip needs nothing. The compositor runs in the Android user of the app (one process per user),
   so it shares that user's clipboard.
 - A Linux app may set the selection without having the focus (xclip run from a terminal); an app that
-  clears it clears only its own. Limits: no HTML.
+  clears it clears only its own. HTML above 512 KiB (with its plain text) is pasted as plain text.
+
+### Data control
+
+`ext_data_control_manager_v1` and `zwlr_data_control_manager_v1` (`native/wl/data_control.cc`; the wlr one is the older
+name of the same protocol, from wlr-protocols) give clipboard access to programs with no window, which cannot take
+the keyboard focus the other protocols ask for: `wl-copy` and `wl-paste` (neovim and tmux use them), CopyQ,
+cliphist, KDE Connect. Their devices see the clipboard and the primary selection whoever has the focus. What they
+set goes through `Selection` and `PrimarySelection` like any other app's, so a `wl-copy` text reaches Android's
+clipboard and the other Linux apps, an Android copy is offered to them, and the middle-click selection is shared
+both ways (the primary selection never reaches Android). One implementation serves both protocols through a
+table of the generated calls; the sources of every protocol sit behind `DataSource` (`native/wl/data_source.h`).
 
 ### Primary selection
 
@@ -625,7 +711,10 @@ the folder and the pipes are next to the label, in PcTerminal's `containerd/sepo
 `SettingsSync` sends pc-containerd's `settings` request (its PROTOCOL.md) when the service starts and whenever
 one changes: the language (`Locale.toLanguageTag` as glibc's `ll_CC`), the time zone (`ACTION_TIMEZONE_CHANGED`),
 dark mode (`Configuration.isNightModeActive`), the accent (`system_accent1_500`, which a theme overlay changes
-through a configuration change) and the pointer size (24 px times `Settings.System` `pointer_scale`, watched). It
+through a configuration change), the pointer size (24 px times `Settings.System` `pointer_scale`, watched), the font
+size (`text_scale`: `Configuration.fontScale` in percent, 50 to 300), the 24-hour clock (`clock_24h`:
+`DateFormat.is24HourFormat`, `Settings.System` `time_12_24` watched) and Remove animations (`animations`: false when
+`Settings.Global` `animator_duration_scale` is 0, which Remove animations sets; watched). It
 runs on its own thread, skips a send equal to the last one and tries again every 10 s while the daemon cannot be
 reached. The daemon writes them into the containers (`core/AndroidSettings.kt`; PcTerminal's README, "Android's
 settings").
@@ -720,6 +809,28 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   the app can raise the window it means; a dismissal closes it in the container. Another connection of the
   container, or its end, clears what the last one showed: the server sends what is still open again.
 
+### Media players
+
+```
+ container: player ──D-Bus──► pc-mpris ──bridge──► LinuxBridgeService ──► LinuxMpris ──► MediaSession (one per player)
+            org.mpris.MediaPlayer2.*   "mpris"                              ◄── Play, Pause, Next, Previous, Stop, Seek
+```
+
+- **pc-mpris** (`x11/pc-mpris`, in the X11 bundle; pc-containerd starts it with the session, piece `mpris`) watches
+  the session bus for `org.mpris.MediaPlayer2.*` (VLC, Spotify, Rhythmbox, Firefox, mpv...), reads each player's
+  `Identity`, `DesktopEntry`, `PlaybackStatus`, `Metadata` (title, artist, album, length, track id, cover),
+  `Position`, `Rate` and `CanPlay`, `CanPause`, `CanGoNext`, `CanGoPrevious`, `CanSeek`, follows `PropertiesChanged`
+  and `Seeked`, and sends the state over the bridge (service `mpris`, BRIDGE.md). The cover (`mpris:artUrl`) is read
+  here and sent as a memfd, because Android cannot read the container's files.
+- **LinuxMpris** keeps one `MediaSession` per player (title, artist, album, cover, playback state, position and
+  speed, and the actions the player allows), so each shows in Android's media controls, on the lock screen and
+  answers headset and Bluetooth buttons. Play, Pause, Next, Previous, Stop and Seek go back to pc-mpris, which calls
+  them on the player (`SetPosition`, or `Seek` for a player without a track id). A player that leaves the bus, or the
+  end of the connection, releases its session.
+- Unplugging the headphones (`ACTION_AUDIO_BECOMING_NOISY`) pauses every player that is playing.
+- No audio focus is requested: the containers' sound reaches Android as one stream (`AudioOut`) that holds no
+  focus for any app, so a player taking it here would silence other apps for sound it does not make.
+
 ### Portals
 
 ```
@@ -743,10 +854,19 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   and talks to Android over the bridge (`BRIDGE.md`, service `portal`), each request answered by its id. It writes
   its messages, and those of the `pc-screencast` it starts, to `/var/tmp/pc-portal.log` in the container (cut at
   64 KiB), which reaches PcDiagnostics' log zip through pc-containerd's `base_logs`:
+  - **Parent window**: every request that shows something (FileChooser, Access, Print, ScreenCast and RemoteDesktop
+    `Start`, GlobalShortcuts `BindShortcuts`, AppChooser, Account, Wallpaper) passes the app's `parent_window` on
+    (`parent_window` in the bridge line). `wayland:<handle>` is a window the app exported with `zxdg_exporter_v2`:
+    `LinuxPortal` asks the compositor which window the handle names (`nativeAskHandleWindow`) and starts
+    `PortalActivity` from that window's Activity, so the question and the document picker open in the parent's task,
+    on its display, as an `xdg_toplevel.set_parent` dialog does. An unknown handle, an X11 parent (`x11:<xid>`) or
+    none opens them in a task of their own, as before.
   - **FileChooser**: `OpenFile` (files or a folder, the filters' mime types) and `SaveFile` open Android's
     document picker (`PortalActivity`). Files of the person's storage are already in the shared home; other
     documents (Drive, another app) are copied into `.cache/pc-wayland/open` first (`FileBridge`). A folder and a
-    saved file must be in the storage. The app gets `file://` URIs.
+    saved file must be in the storage. The app gets `file://` URIs. `SaveFiles` (an app that saves several files at once) opens the picker for
+    a folder of the storage and makes each name the app gave in it, all or none (a name taken gets Android's own
+    suffix); `current_folder` is not used.
   - **Settings**: `org.freedesktop.appearance`: `color-scheme` (Android's dark mode: 1, else 2), `accent-color`
     (`system_accent1_500`) and `contrast` (1 for Android's high contrast level), sent after hello and on every
     configuration or contrast change, and signalled with `SettingChanged`.
@@ -754,12 +874,20 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     buttons and the default action; their clicks come back as `ActionInvoked` with the app's action and target.
   - **Inhibit**: blocking idle holds a screen-bright wake lock, blocking suspend a partial one, until the app
     closes the request or the connection ends. `CreateMonitor` reports a running session that never ends.
-  - **Screenshot**: a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`; secure
-    windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`.
-  - **ScreenCast** (version 4): the whole screen as a PipeWire video source, for OBS's "Screen Capture
+  - **org.freedesktop.ScreenSaver** (not a portal: pc-portal also owns this name on the session bus, at
+    `/org/freedesktop/ScreenSaver` and `/ScreenSaver`): `Inhibit(application, reason)` returns a cookie and holds
+    the same screen-bright wake lock as the portal's Inhibit; `UnInhibit(cookie)` releases it, only for the caller
+    that took it. A caller that leaves the bus loses what it held (16 cookies each at most). `GetActive` says no.
+    `org.gnome.SessionManager` is not served: owning that name would make apps think a GNOME session runs.
+  - **Screenshot** (version 2): a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`;
+    secure windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`. `PickColor` (the
+    eyedropper of GIMP 3 and Inkscape) takes the same capture, freezes it over the desktop as an overlay of
+    `PortalActivity`, and the pixel the person taps (or clicks) goes back as the color; Back cancels.
+  - **ScreenCast** (version 4): a whole screen as a PipeWire video source, for OBS's "Screen Capture
     (PipeWire)", browsers' screen sharing and video calls. `AvailableSourceTypes` is 1 (monitor) and
-    `AvailableCursorModes` 1 (hidden: the pointer is not in the mirror). `Start` asks Android
-    (`portal.screencast_start`): a dialog asks the person, then `ScreenCastSession` mirrors display 0 into a private
+    `AvailableCursorModes` 7 (hidden, embedded and metadata). `Start` asks Android
+    (`portal.screencast_start`): a dialog asks the person, listing the displays when there are several (any of them
+    can be shared, not only the default one), then `ScreenCastSession` mirrors the one picked into a private
     `VirtualDisplay` (`VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR`, `CAPTURE_VIDEO_OUTPUT`) drawn into an `ImageReader`
     (RGBX_8888, linear buffers), and answers with its size and one end of a socketpair (BRIDGE.md, "The cast
     socket"). pc-portal starts the bundle's `pc-screencast` with it: a `Video/Source` node in the container's
@@ -769,8 +897,31 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     sees its session close. A rotation or a new resolution renegotiates the stream with the new size. OBS keeps its
     canvas and the source's place on it: after a rotation the portrait picture runs past a landscape canvas, and
     OBS stripes the part outside it (Transform > Fit to screen, or the canvas size in its Video settings).
+    The pointer follows the app's `cursor_mode`. Embedded: Android's own pointer is part of the picture (the mirror
+    carries the pointer layer). Hidden and metadata: the pointer must stay out of the picture, so `ScreenCastSession`
+    puts a one-pixel, nearly transparent trusted overlay window on the display (`PRIVATE_FLAG_TRUSTED_OVERLAY`,
+    `INPUT_FEATURE_SENSITIVE_FOR_PRIVACY`), which makes Android mark the pointer's layer to stay out of mirrors; if
+    Android refuses the window, the cast is an embedded one and `Start` says so. Metadata also covers the display with
+    an input spy (`INPUT_FEATURE_SPY`, takes no event) to read where the mouse is, and `pc-screencast` puts the place
+    and a plain arrow (the system pointer's shape is not known) in `SPA_META_Cursor` of each buffer, sending an
+    empty buffer when only the pointer moved. A `persist_mode` shows "Do not ask again for this app" in the dialog;
+    when ticked, Android answers with a restore token that pc-portal returns as `restore_data` (`capivaos`, 1,
+    token) and `persist_mode`. The next `Start` of that app with the token, for a display that is still there,
+    shares at once without the dialog. The person revokes the shares in the app's "App info", Screen sharing
+    (`ScreenCastGrantsActivity`); a mode 1 share goes with the container's session, an app without an id is not
+    remembered.
   - **Print**: `PreparePrint` gives the app's settings back as they are; `Print` sends the PDF the app made, and
     Android's print dialog (`PrintManager`) chooses the printer, pages and copies. Only PDF is printed.
+  - **Printing through CUPS** (LibreOffice, Qt apps, GTK without the portal): the bundle's `pc-cups-backend`
+    (`x11/pc-cups-backend`) is CUPS's `android` backend, at `/run/pc-x11/lib/cups/backend/android`. pc-containerd's
+    session copies it into the distro's CUPS backend folder and makes the "Android" queue (`android:/`, a description
+    that passes PDF as it is; PcTerminal's README, "Printing"). Run with no arguments it lists its device
+    (`direct android "Android" "Android printing"`); run by CUPS with `job user title copies options [file]` it reads
+    the job's PDF (the file, else stdin, at most 512 MB) into a memfd, says hello on the bridge for the `portal` service
+    and sends `portal.print` with it, the same line pc-portal's Print sends, so Android's print dialog opens. It exits 0
+    once Android answers (also when the person cancels the dialog, or after an hour with the dialog still open: Android
+    has the file by then) and 1 when Android does not answer within 10 s, refuses the file or goes away first. The copies
+    CUPS asks for are not used: the person picks them in the dialog.
   - **Access**: xdg-desktop-portal's permission questions (a sandboxed app's screenshot, the camera, the
     background) in an Android dialog.
   - **GlobalShortcuts** (version 2): an app's keys that work wherever the focus is, in Linux windows and Android apps
@@ -796,14 +947,37 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     The session's keys are released when it ends.
   - **Background**: Linux apps may always run in the background. `NotifyBackground` answers "allow" without a dialog
     and `GetAppState` reports no apps; the frontend allows `RequestBackground` (always outside Flatpak) and writes
-    the autostart file itself (`EnableAutostart`, deprecated, answers false). Nothing runs `~/.config/autostart`
-    yet: that belongs in pc-containerd's session start.
+    the autostart file itself (`EnableAutostart`, deprecated, answers false). pc-containerd's session start runs the
+    entries of `~/.config/autostart` (PcTerminal's `autostart.c`).
   - The questions (Access, ScreenCast, GlobalShortcuts, RemoteDesktop) are application overlays over the desktop: `PortalActivity` itself is a
     transparent task outside the desk, and a Linux window opened at the same time (OBS's source properties) would
     cover it.
-  - **AppChooser**: without a dialog, the bundle's `capivaos-android.desktop` ("Android", `xdg-open`) when it is
-    offered or nothing is, else the first app offered. With that entry `OpenURI` opens links and files in Android
-    when no Linux app is the default, as `xdg-open` does.
+  - **Wallpaper**: `SetWallpaperURI` takes a `file://` picture (pc-portal opens it and sends it over the bridge, so a
+    document portal path works too; up to 64 MiB). Android shows it in a dialog and asks (the app's `show-preview` is
+    ignored: it always asks); on yes, `WallpaperManager.setBitmap` sets the Android wallpaper for the home screen, the
+    lock screen or both (`set-on`), the picture decoded no larger than twice the display.
+  - **Location**: xdg-desktop-portal has no backend interface for it: it asks GeoClue2 on the container's system bus,
+    and no GeoClue runs in a container, so pc-portal owns `org.freedesktop.GeoClue2` there (`system-bus.conf` lets it)
+    with the calls that portal makes: `Manager.GetClient`, the client's `DesktopId`, `RequestedAccuracyLevel`,
+    `DistanceThreshold` and `TimeThreshold`, `Start`, `Stop` and `LocationUpdated` with a `Location` object. `Start` asks
+    Android (`portal.location_start`): `LinuxLocation` listens to `LocationManager` on the provider the accuracy fits
+    (country and city: fused, network; neighborhood and up: fused, GPS, network) with the time and distance asked for,
+    and sends each fix (`portal.location`) until the client stops or its connection ends. Android's location permission
+    is asked when missing and location must be on in Settings; otherwise the client turns inactive (`Active`
+    false) and gets no fixes. The permission to share is the frontend's own question, as for any app.
+  - **Account**: `GetUserInformation` asks the person (the app's own reason is the dialog's text), then answers with
+    the container's login as `id`, the Android user's name (`UserManager.getUserName`, the login when it is empty) and,
+    when the user has one, the photo as a PNG at `~/.cache/pc-wayland/account/avatar.png`, made again every time.
+  - **Email**: `ComposeEmail` hands the draft (`addresses`, `cc`, `bcc`, `subject`, `body`, attachments) to Android's
+    chooser, as `ACTION_SENDTO` for a draft without files and `ACTION_SEND` or `ACTION_SEND_MULTIPLE` with them. The
+    attachments are copied into the cache (up to 4 files of 64 MiB; a draft with more is refused, never cut; one named
+    by its path keeps its name) and reach the mail app as `content://` URIs of `OpenProvider`. The app is told the
+    draft was handed over, never that it was sent. A body is cut at 24 KiB.
+  - **AppChooser**: Android shows the apps `OpenURI` offers, by the Name of their desktop files (in the session's
+    language), the last one chosen first; the person taps one, and Back cancels. The bundle's `capivaos-android.desktop`
+    ("Android", `xdg-open`) is one of them when it is offered, so a link or file can open in Android when no Linux
+    app is the default. With nothing offered, or when Android does not answer the bridge, the answer is that
+    entry, else the first app offered. `UpdateChoices` is ignored: the list is the one the dialog opened with.
 - **Secret** needs gnome-keyring in the distro (`dnf install gnome-keyring`): its keyring is created and
   unlocked through its own prompt the first time. Apps outside Flatpak use the keyring directly
   (`org.freedesktop.secrets`), not the portal.
@@ -832,7 +1006,10 @@ and tries again every 5 s.
 | wl_seat (pointer, keyboard; touch with a touch screen) | 9 |
 | wl_output | 4 |
 | zxdg_output_manager_v1 | 3 |
-| wl_data_device_manager (clipboard; no drag and drop) | 3 |
+| wl_data_device_manager (clipboard and drag and drop) | 3 |
+| zwp_primary_selection_device_manager_v1 (middle-click paste between Linux windows) | 1 |
+| ext_data_control_manager_v1 (clipboard managers, wl-copy and wl-paste) | 1 |
+| zwlr_data_control_manager_v1 (the same, the older name) | 2 |
 | xdg_wm_base | 6 |
 | zxdg_decoration_manager_v1 (the client's mode until mapped, then fixed) | 1 |
 | zwp_linux_dmabuf_v1 (with feedback) | 4 |
@@ -842,26 +1019,33 @@ and tries again every 5 s.
 | zwp_relative_pointer_manager_v1 | 1 |
 | zwp_pointer_constraints_v1 (locked; confined is accepted, never active) | 1 |
 | zwp_pointer_gestures_v1 (swipe, pinch, hold) | 3 |
+| wp_cursor_shape_manager_v1 (named cursors as Android's own pointer icons) | 2 |
 | zwp_tablet_manager_v2 (a tablet, pen and eraser, while Android has a stylus; no pad) | 1 |
 | zwp_text_input_manager_v3 (Android's input method; submit action, input panel) | 2 |
+| zwp_text_input_manager_v1 (the same input method for Chromium and Electron without flags) | 1 |
 | zwp_input_method_manager_v2 (a Wayland input method such as Fcitx5: popup surface, keyboard grab) | 1 |
 | zwp_virtual_keyboard_manager_v1 (keys with a keymap of their own, as Fcitx5 forwards them) | 1 |
 | xdg_activation_v1 (raises the window's task) | 1 |
+| zwp_idle_inhibit_manager_v1 (the window's Activity keeps the screen on while a surface of the mapped window holds an inhibitor: `Scene::onWindowIdleInhibit`, `FLAG_KEEP_SCREEN_ON`) | 1 |
+| xdg_toplevel_icon_manager_v1 (the app's own window icon: name or the largest shm buffer) | 1 |
+| zwp_keyboard_shortcuts_inhibit_manager_v1 (Android keyboard capture; keyboard only, pointer confinement is separate) | 1 |
+| zxdg_exporter_v2, zxdg_importer_v2 (xdg-foreign: `set_parent_of` is `xdg_toplevel.set_parent`) | 1 |
+| xdg_wm_dialog_v1 (`set_modal`: the parent gets no input and focusing it raises the dialog) | 1 |
 | pc_tray_manager_v1 (ours, for pc-tray) | 1 |
 
-The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for the input method and virtual keyboard, see
-`protocol/SOURCE`; `pc-tray-v1.xml` is ours); the core protocol comes from `external/wayland`.
+The XML files are in `protocol/` (wayland-protocols 1.50, wlroots 0.18.2 for the input method and virtual keyboard, wlr-protocols for
+`zwlr_data_control`, see `protocol/SOURCE`; `pc-tray-v1.xml` is ours); the core protocol comes from `external/wayland`.
 
 ## Code
 
 | Path | What |
 | --- | --- |
 | `native/core` | Plain C++: regions, xdg configure/ack rules, popup positioning, scale math, keymap text, text-input state, formats and modifiers, minigbm handle, dmabuf checks, shm copy damage, cursor pixels, socket, task queue |
-| `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
+| `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, xdg-foreign and xdg-dialog (`foreign.cc`, `dialog.cc`), seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
 | `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
-| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `PopupOverlays`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastStopReceiver`, `IconBitmaps` |
-| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
+| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `PopupOverlays`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastGrants`, `ScreenCastGrantsActivity`, `CastDisplays`, `CastChoices`, `CastPointer`, `ScreenCastStopReceiver`, `IconBitmaps` |
+| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-mpris`, its media players for Android's media controls, `pc-cups-backend`, CUPS's `android` backend (`lib/cups/backend/android`), `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
 
 ## Tests
 
@@ -914,9 +1098,8 @@ dmabufs it passes on (`fd use` on `hal_graphics_allocator`, read and map of the 
 
 Clean places to add them:
 
-- **Older text input**: `zwp_text_input_v1` (Chromium and Electron without `--wayland-text-input-version=3`)
-  and the old `zwp_input_method_v1`; preedit hints and the language event of text-input v3 2; the cursor rectangle
-  is applied at the text input's commit, not at the next `wl_surface.commit`.
+- **Older input method protocol**: the old `zwp_input_method_v1`; preedit hints and the language event of
+  text-input v3 2; the cursor rectangle is applied at the text input's commit, not at the next `wl_surface.commit`.
 - **Per-app volume**: each container is one Android stream; its apps mix in its PipeWire.
 - Touch shape and orientation (`wl_touch` 6), pinch rotation, tablet pads, `zwp_confined_pointer_v1` activation,
   `linux-drm-syncobj-v1` (explicit sync), YUV formats other than NV12 and P010 (YUYV, YV12),
@@ -928,7 +1111,13 @@ Clean places to add them:
 
 ## Limits
 
-- Launcher: 600 Linux apps at most (40 holder activities times ShortcutManager's limit); 8 actions per app.
+- Launcher: 600 Linux apps at most (40 holder activities times ShortcutManager's limit); 8 actions per app. Apps are
+  looked for only while a container runs (no daemon event for desktop files); a desktop file written into a stopped
+  container's home from Android shows up once the container starts.
+- Opening and installing: an app is reported as closed while opening only when it ends with an error within the
+  120 s pc-containerd follows it; a launcher that ends with 0 and whose real app then fails is not, and the opening
+  notification just ends after 60 seconds. "Install with Linux" takes .deb, .rpm, .flatpakref and
+  .AppImage only; a .rpm and a .deb need `dnf`/`zypper` and `apt-get` in the container, no update checks yet.
 - Open with: Android's chooser shows one "Linux app" entry per type (a list then asks which app); a copied
   file goes back to Android only where the Linux app saves it. Subclasses of MIME types are not followed,
   except plain text for any text type.
@@ -944,14 +1133,22 @@ Clean places to add them:
 - xdg-open: programs that open links through GIO (`gtk_show_uri`, `g_app_info_launch_default_for_uri`)
   find the bundle's `capivaos-android.desktop` for http, https and mailto (`XDG_DATA_DIRS`); files of a type no
   Linux app takes reach Android only through the portal's `OpenURI` or `xdg-open`.
-- Portals: no window is told apart (`parent_window` is ignored): a screenshot is always the whole display, and
-  the picker and dialogs open as Android windows of their own. No `PickColor`, `SaveFiles`,
-  `RemoteDesktop`, `GlobalShortcuts`, `Email`, `Account`, `Wallpaper`, `Background` or `DynamicLauncher`.
-- ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
-  picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and
-  `restore_data` are ignored). Secure windows come out black. DmaBuf needs the consumer to import LINEAR buffers;
+- Portals: a screenshot is always the whole display (no single window). `parent_window` is honored for
+  `wayland:<handle>` (a window exported with xdg-foreign): the picker and the questions open over that window's
+  task. An X11 parent (`x11:<xid>`) is not supported: those dialogs open as Android windows of their own, as
+  when the app names no parent. No `DynamicLauncher`, `Usb` or `InputCapture`.
+- ScreenCast: whole displays only, no single window (`AvailableSourceTypes` is 1: sharing one Linux window needs
+  the compositor to stream that surface's buffers, see "Window capture" below), no Android sound. A metadata
+  cast's pointer is a plain arrow, not the shape the system draws over each app. Hidden and metadata casts need
+  Android to accept the trusted overlay window; without it the pointer stays in the picture. Secure windows come
+  out black. DmaBuf needs the consumer to import LINEAR buffers;
   the MemFd copy needs the gralloc's buffers to be mappable. While Android's buffer pool grows (the first frames),
   the stream's buffers are negotiated again with each new one.
+  Window capture, what it takes: the compositor taps a toplevel's committed buffers (its own `Scene` hook, on the
+  compositor thread) and forwards the client's dmabufs on the cast socket (shm buffers need a copy); the buffer is
+  not released to the client until pc-screencast releases the slot, which starves a client that triples its
+  buffers, so a copy into a pool of ours is the realistic route; subsurfaces and popups have to be composited into
+  that picture; the dialog lists the container's windows (`WindowHub`) and a closed window ends the cast.
 - Taskbar: a window's app is fixed when it opens. An app that changes its app_id after mapping keeps
   the first one there.
 - Icons: PNG and SVG (drawn by `core/Svg.kt` and `SvgRenderer`: paths, basic shapes, groups,
@@ -970,14 +1167,13 @@ Clean places to add them:
   windows nothing; Wayland apps take it.
 - The work area sent to the clients (`configure_bounds`) is read when a display is added or changes; a taskbar
   that appears or goes later is not followed until the next display change.
-- Only one output (the default display); a window that moves to another display keeps its scale.
 - Audio: the stream formats are fixed (playback S16LE, 48 kHz, stereo; microphone S16LE, 48 kHz, mono). The
   microphone starts up to 100 ms after an app begins to capture (its first samples are silence) and keeps
   recording about 300 ms after it ends.
-- Needs a device to validate: dmabuf import through minigbm on real GPUs (AMD, Intel, virtio-gpu),
-  NV12 and P010 buffers from VA-API (Chrome, mpv) and their colors,
-  SurfaceFlinger and HWC with imported buffers, pointer capture, the caption close flow, keyboard layouts,
-  X11 apps through xwayland-satellite, the audio FIFO and its latency, the system tray.
+- Media players: covers only from `file://` URLs (a player that gives an `https` cover, as Spotify's, shows none);
+  a player is one session, so its tracklist, playlists and volume are not shown; a player that does not answer on
+  the bus holds pc-mpris for up to 1.5 s per call. Needs a device to validate: the session's card in Android's media
+  controls.
 - Tray icons keep the app's own colors, so one made for a light panel may be hard to see on a dark bar.
   Menu icons and keyboard shortcuts are not shown.
 - The menu of an XEmbed icon is the app's own X11 window: it opens over the app's window or the X11 window

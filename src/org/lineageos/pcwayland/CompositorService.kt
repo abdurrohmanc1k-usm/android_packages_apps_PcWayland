@@ -45,7 +45,7 @@ class CompositorService : Service() {
     private val displays by lazy { DisplaySync(this) }
     private val titleBars by lazy { TitleBarSync(this, main) }
     private val openRequests by lazy { OpenRequests(this, OpenRequest.fifoPath(SOCKET_ROOT, userId())) }
-    private val bridge by lazy { LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y)) }
+    private val bridge by lazy { LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y, app.mpris)) }
 
     override fun onCreate() {
         super.onCreate()

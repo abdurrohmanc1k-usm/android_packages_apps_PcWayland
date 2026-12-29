@@ -61,6 +61,12 @@ struct NodeState {
     int32_t x = 0;
     int32_t y = 0;
     int32_t z = 0;  // among siblings; below zero is under the parent
+    // Logical, relative to the window's content origin (where x, y put the node once its parents are placed).
+    int32_t windowX = 0;
+    int32_t windowY = 0;
+    // The root surface of an xdg_popup of the toplevel (its own popups ride along as children): the presenter
+    // may show it outside the window, over the display (Scene::popupBounds).
+    bool isPopup = false;
     bool isVisible = false;
     Buffer* buffer = nullptr;
     bool hasNewBuffer = false;
@@ -74,6 +80,8 @@ struct WindowFrame {
     uint64_t frameId = 0;
     std::vector<NodeState> nodes;  // parents before children
     std::vector<NodeId> removed;
+    // A popup of the window holds a grab (xdg_popup.grab): a click outside its popups dismisses it.
+    bool hasPopupGrab = false;
 };
 
 struct CursorImage {
@@ -143,6 +151,10 @@ public:
     // xdg_toplevel.move (edges 0) or resize (xdg_toplevel.resize_edge): the window follows the
     // pointer until its button is released.
     virtual void onWindowDrag(WindowId window, uint32_t edges) = 0;
+    // Where the window's popups may go, in logical coordinates relative to its content origin: the work area of its
+    // display (without the status bar and the taskbar) when popups can show outside the window, as on a Linux
+    // desktop. None keeps them inside the window.
+    virtual std::optional<Rect> popupBounds(WindowId) const { return std::nullopt; }
     // Shows the frame; the presenter reports back through Server::onFrameLatched and
     // Server::onFramePresented, and unlocks every buffer it no longer reads.
     virtual void present(const WindowFrame& frame) = 0;

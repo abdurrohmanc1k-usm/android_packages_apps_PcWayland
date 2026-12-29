@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "android/bridge.h"
@@ -30,6 +31,15 @@ public:
     // The Activity's layer for a window; takes over the reference.
     void attachWindow(WindowId window, ASurfaceControl* root);
     void detachWindow(WindowId window);
+    // A display's popup overlay (PopupOverlay's SurfaceView layer, above the apps): popups shown outside their
+    // window are its children. Takes over the reference.
+    void attachOverlay(DisplayId display, ASurfaceControl* root);
+    void detachOverlay(DisplayId display);
+    // Where the window's content is in its display's overlay, and the display's work area relative to the content,
+    // both in pixels (PopupOverlays).
+    void setWindowPlace(WindowId window, DisplayId display, int32_t x, int32_t y, Rect workPx);
+
+    std::optional<Rect> popupBounds(WindowId window) const override;
 
     void onWindowMapped(WindowId window, const WindowInfo& info) override;
     void onWindowChanged(WindowId window, const WindowInfo& info) override;
@@ -70,6 +80,10 @@ private:
         ASurfaceControl* control = nullptr;
         ASurfaceControl* content = nullptr;
         NodeId parent = 0;
+        // The layer [control] is a child of: its parent node's, the window's root, or a display's overlay (a popup
+        // shown outside the window); null while off screen.
+        ASurfaceControl* host = nullptr;
+        bool isLifted = false;  // a popup over the display, in an overlay
         std::vector<std::shared_ptr<Slot>> slots;
         std::unique_ptr<SlotDamage> damage;
         int32_t slotWidth = 0;
@@ -77,15 +91,31 @@ private:
         uint32_t slotFormat = 0;
     };
 
+    struct WindowPlace {
+        DisplayId display = kPrimaryDisplay;
+        int32_t x = 0;  // the content's top left in the overlay
+        int32_t y = 0;
+        Rect workPx;  // relative to the content's top left
+    };
+
     struct WindowLayers {
         ASurfaceControl* root = nullptr;
         std::map<NodeId, Node> nodes;
+        std::optional<WindowPlace> place;
+        // What the overlay was last told: where the window's popups are (overlay pixels) and whether one grabs.
+        std::vector<Rect> popupArea;
+        bool hasPopupGrab = false;
     };
 
-    Node& nodeFor(WindowLayers& window, const NodeState& state);
+    Node& nodeFor(WindowLayers& window, const NodeState& state, ASurfaceControl* host);
+    ASurfaceControl* overlayOf(const WindowLayers& window) const;
+    void hostNode(ASurfaceTransaction* t, Node& node, ASurfaceControl* host, bool isLifted);
+    void reportPopupArea(WindowId id, WindowLayers& window, std::vector<Rect> area, bool hasGrab);
+    void schedulePresent(WindowId id);
     void setShmBuffer(ASurfaceTransaction* t, Node& node, const NodeState& state);
     void setDmabuf(ASurfaceTransaction* t, Node& node, const NodeState& state);
-    void placeNode(ASurfaceTransaction* t, Node& node, const NodeState& state, double density);
+    void placeNode(ASurfaceTransaction* t, Node& node, const NodeState& state, double density, int32_t xPx,
+                   int32_t yPx);
     void removeNode(ASurfaceTransaction* t, WindowLayers& window, NodeId id,
                     std::vector<ASurfaceControl*>& released);
     void watchFrame(ASurfaceTransaction* t, uint64_t frameId);
@@ -96,6 +126,7 @@ private:
     Server* server_ = nullptr;
     BufferIds bufferIds_;
     std::map<WindowId, WindowLayers> windows_;
+    std::map<DisplayId, ASurfaceControl*> overlays_;
 };
 
 }  // namespace pcwl

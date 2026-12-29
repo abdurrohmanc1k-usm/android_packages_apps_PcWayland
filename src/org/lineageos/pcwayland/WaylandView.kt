@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import kotlin.math.roundToInt
@@ -44,6 +45,10 @@ class WaylandView(context: Context, private val window: Int) : SurfaceView(conte
     private var isCaptureWanted = false
     // A hover exit becomes a pointer leave only if no touchpad scroll or pinch follows it (onLeave).
     private val sendLeave = Runnable { NativeCompositor.nativeLeave(window) }
+    // What the compositor last heard of this window's place in its display's popup overlay (sendPopupPlace), and
+    // the display's work area, read again when the configuration or the display changes.
+    private var popupPlace: IntArray? = null
+    private var workArea: Bounds? = null
 
     /** The client's title bar is moving or resizing the window (TaskDrag). */
     val isDragging: Boolean get() = drag != null
@@ -59,21 +64,56 @@ class WaylandView(context: Context, private val window: Int) : SurfaceView(conte
             val hub = (context.applicationContext as WaylandApp).windows
             setOnDragListener(LinuxDragTarget(window, activity) { hub.homeOf(window) })
         }
+        viewTreeObserver.addOnGlobalLayoutListener { sendPopupPlace() }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         NativeCompositor.nativeAttach(window, surfaceControl, width, height)
+        refreshPopupPlace()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         NativeCompositor.nativeResize(window, width, height)
+        sendPopupPlace()
     }
+
+    /** The display or its bars may have changed: the work area is read again and the place sent. */
+    fun refreshPopupPlace() {
+        workArea = null
+        popupPlace = null
+        sendPopupPlace()
+    }
+
+    /**
+     * Tells the compositor where this window's content is in its display's popup overlay, and the display's work area
+     * around it, when either changed: popups then open past the window's edges, up to the work area, and follow the
+     * window. Nothing is sent without an overlay (popups stay inside the window).
+     */
+    fun sendPopupPlace() {
+        val displayId = display?.displayId ?: return
+        val overlay = (context.applicationContext as WaylandApp).popups.overlayOn(displayId) ?: return
+        val work = workArea ?: readWorkArea() ?: return
+        val own = IntArray(2).also { getLocationOnScreen(it) }
+        val origin = overlay.locationOnScreen()
+        val place = intArrayOf(
+            displayId, own[0] - origin[0], own[1] - origin[1],
+            work.left - own[0], work.top - own[1], work.right - own[0], work.bottom - own[1],
+        )
+        if (place contentEquals popupPlace) return
+        popupPlace = place
+        NativeCompositor.nativeSetPopupPlace(window, place[0], place[1], place[2], place[3], place[4], place[5], place[6])
+    }
+
+    private fun readWorkArea(): Bounds? = runCatching {
+        TaskBounds.workAreaOf(context.getSystemService(WindowManager::class.java).maximumWindowMetrics)
+    }.getOrNull()?.also { workArea = it }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) = NativeCompositor.nativeDetach(window)
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(event)
         rememberPointer(event)
+        if (event.actionMasked in PLACE_CHECKS) sendPopupPlace()
         if (isPen(event)) return onPenHover(event)
         val handlers = mapOf(
             MotionEvent.ACTION_HOVER_MOVE to ::onMove,
@@ -91,6 +131,7 @@ class WaylandView(context: Context, private val window: Int) : SurfaceView(conte
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         rememberPointer(event)
+        if (event.actionMasked in PLACE_CHECKS) sendPopupPlace()
         val touchpadGesture = mapOf(
             MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE to ::onFingerScroll,
             MotionEvent.CLASSIFICATION_PINCH to gestures::onPinch,
@@ -372,6 +413,9 @@ class WaylandView(context: Context, private val window: Int) : SurfaceView(conte
         private const val AXIS_SOURCE_FINGER = 1
         private const val LEAVE_DELAY_MS = 50L
         private val DRAG_ENDS = setOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)
+        // Before a click or a hover can open a popup, the window's place is checked (a moved window does not
+        // always lay out again).
+        private val PLACE_CHECKS = setOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_HOVER_ENTER)
         private val PEN_TOOLS = mapOf(
             MotionEvent.TOOL_TYPE_STYLUS to StylusMapping.TOOL_PEN,
             MotionEvent.TOOL_TYPE_ERASER to StylusMapping.TOOL_ERASER,

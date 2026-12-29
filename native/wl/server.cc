@@ -180,6 +180,9 @@ void Server::presentNow(Window& window) {
         node.x = e.x;
         node.y = e.y;
         node.z = e.z;
+        node.windowX = e.windowX;
+        node.windowY = e.windowY;
+        node.isPopup = e.popup && e.popup->parent() && e.popup->parent()->toplevel();
         node.isVisible = e.isVisible;
         node.buffer = e.surface->hasContent() ? e.surface->buffer() : nullptr;
         node.hasNewBuffer = e.surface->takeNewBuffer() && node.buffer;
@@ -195,6 +198,7 @@ void Server::presentNow(Window& window) {
         if (std::find(shown.begin(), shown.end(), old) == shown.end()) frame.removed.push_back(old);
     }
     window.shownNodes = shown;
+    frame.hasPopupGrab = seat_->hasGrabIn(window);
     auto pending = std::make_unique<PendingFrame>();
     pending->window = window.id();
     collectFrameResources(window, *pending);

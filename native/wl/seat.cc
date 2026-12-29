@@ -522,6 +522,12 @@ bool Seat::isInsideGrab(Surface* surface) const {
     });
 }
 
+bool Seat::hasGrabIn(const Window& window) const {
+    return std::any_of(grabs_.begin(), grabs_.end(), [&window](XdgPopup* popup) {
+        return popup->xdg() && popup->xdg()->windowOf() == &window;
+    });
+}
+
 void Seat::dismissGrabs() {
     std::vector<XdgPopup*> grabs = grabs_;
     for (auto it = grabs.rbegin(); it != grabs.rend(); ++it) (*it)->dismiss();

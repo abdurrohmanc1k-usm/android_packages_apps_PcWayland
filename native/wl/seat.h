@@ -130,6 +130,8 @@ public:
     // leave it; nullopt once it is no longer in the window.
     std::optional<Hit> localTo(Window& window, Surface* surface, double xPx, double yPx) const;
     bool isInsideGrab(Surface* surface) const;
+    // A popup of [window] holds a grab (xdg_popup.grab).
+    bool hasGrabIn(const Window& window) const;
     void dismissGrabs();
 
 private:

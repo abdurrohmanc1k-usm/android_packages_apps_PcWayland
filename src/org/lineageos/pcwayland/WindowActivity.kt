@@ -60,6 +60,7 @@ open class WindowActivity : Activity() {
     override fun onMovedToDisplay(displayId: Int, config: Configuration) {
         super.onMovedToDisplay(displayId, config)
         NativeCompositor.nativeSetWindowDisplay(window, displayId)
+        view?.refreshPopupPlace()
     }
 
     // A Linux screen reader of the window's container reads it: the window announces itself once (Android says
@@ -102,6 +103,8 @@ open class WindowActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         sendDisplay()
         sendStates()
+        // Moved, resized or its display's bars changed: popups open from the new place.
+        view?.refreshPopupPlace()
     }
 
     override fun onDestroy() {

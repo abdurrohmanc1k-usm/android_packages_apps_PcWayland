@@ -500,6 +500,8 @@ void Seat::sendPointerFrame(wl_client* client) {
 void Seat::pointerMotion(WindowId id, double xPx, double yPx, uint32_t timeMs) {
     Window* window = server_.findWindow(id);
     if (!window) return;
+    // A window under a modal dialog gets no pointer.
+    if (server_.isBlockedByModal(id)) return setPointerFocus(nullptr, {});
     double density = server_.densityOf(*window);
     Hit hit = hitTest(*window, xPx / density, yPx / density);
     setPointerFocus(window, hit);
@@ -535,6 +537,7 @@ void Seat::pointerButton(WindowId id, uint32_t button, bool isPressed, uint32_t 
         swallowedButtons_.erase(swallowed);
         return;
     }
+    if (isPressed && server_.raiseModalOf(id)) return;
     if (isPressed && !grabs_.empty() && !isInsideGrab(pointerFocus_)) {
         dismissGrabs();
         swallowedButtons_.push_back(button);
@@ -549,7 +552,7 @@ void Seat::pointerButton(WindowId id, uint32_t button, bool isPressed, uint32_t 
 
 void Seat::pointerAxis(WindowId id, uint32_t axis, double value, int32_t value120, uint32_t source,
                        uint32_t timeMs) {
-    if (!pointerFocus_ || pointerWindow_ != id) return;
+    if (!pointerFocus_ || pointerWindow_ != id || server_.isBlockedByModal(id)) return;
     forPointers(pointerFocus_->client(), [&](wl_resource* r) {
         int version = wl_resource_get_version(r);
         if (version >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION) wl_pointer_send_axis_source(r, source);
@@ -649,7 +652,7 @@ void Seat::key(WindowId id, uint32_t evdevCode, bool isPressed, uint32_t timeMs)
     };
     bool modsChanged = std::memcmp(mods, mods_, sizeof mods) != 0;
     std::memcpy(mods_, mods, sizeof mods);
-    if (!keyboardFocus_ || keyboardWindow_ != id) return;
+    if (!keyboardFocus_ || keyboardWindow_ != id || server_.isBlockedByModal(id)) return;
     uint32_t state = isPressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED;
     // An input method that grabbed the keyboard gets the keys instead of the app.
     if (inputMethod_->sendGrabKey(timeMs, evdevCode, state, modsChanged)) return;
@@ -964,7 +967,7 @@ void Seat::sendTouchDown(const TouchPoint& point, const Hit& hit, uint32_t timeM
 
 void Seat::touchDown(WindowId id, int32_t touchId, double xPx, double yPx, uint32_t timeMs) {
     Window* window = server_.findWindow(id);
-    if (!window || findTouch(id, touchId)) return;
+    if (!window || findTouch(id, touchId) || server_.raiseModalOf(id)) return;
     double density = server_.densityOf(*window);
     Hit hit = hitTest(*window, xPx / density, yPx / density);
     if (!hit.surface) return;

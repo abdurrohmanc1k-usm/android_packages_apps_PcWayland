@@ -81,7 +81,11 @@ Linux screen reader (Orca) can run in a container.
    "Self-decorated windows"). A toplevel with a parent (`xdg_toplevel.set_parent`: dialogs, such as
    GTK's transient and modal windows) is started by its parent's Activity, on the parent's display
    (`setLaunchDisplayId`), centered over the parent's task; started from the service, the system would
-   put it on the display of whichever of our windows was on top.
+   put it on the display of whichever of our windows was on top. `zxdg_imported_v2.set_parent_of` (xdg-foreign,
+   GTK and Qt dialogs of another process or of a portal) takes the same path (`XdgToplevel::setParentToplevel`), so
+   an imported parent makes the child a dialog of the exported toplevel. A dialog that asked for `xdg_dialog_v1.set_modal`
+   and is mapped blocks its parent: the parent's pointer, touch, wheel and keys are dropped (a click or touch there
+   raises the dialog) and giving the parent the focus brings the dialog forward (`Server::modalOf`).
 3. The Activity's content is a `WaylandView` (a `SurfaceView` above the window). Its `SurfaceControl`
    goes to native code (`ASurfaceControl_fromJava`) and becomes the parent of the window's layers. Its
    size becomes the next configure (logical size = pixels / density); focus, fullscreen and stopped
@@ -709,6 +713,13 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   and talks to Android over the bridge (`BRIDGE.md`, service `portal`), each request answered by its id. It writes
   its messages, and those of the `pc-screencast` it starts, to `/var/tmp/pc-portal.log` in the container (cut at
   64 KiB), which reaches PcDiagnostics' log zip through pc-containerd's `base_logs`:
+  - **Parent window**: every request that shows something (FileChooser, Access, Print, ScreenCast and
+    RemoteDesktop `Start`, GlobalShortcuts `BindShortcuts`) passes the app's `parent_window` on (`parent_window` in the
+    bridge line). `wayland:<handle>` is a window the app exported with `zxdg_exporter_v2`: `LinuxPortal` asks the
+    compositor which window the handle names (`nativeAskHandleWindow`) and starts `PortalActivity` from that window's
+    Activity, so the question and the document picker open in the parent's task, on its display, as an
+    `xdg_toplevel.set_parent` dialog does. An unknown handle, an X11 parent (`x11:<xid>`) or none opens them in a task
+    of their own, as before.
   - **FileChooser**: `OpenFile` (files or a folder, the filters' mime types) and `SaveFile` open Android's
     document picker (`PortalActivity`). Files of the person's storage are already in the shared home; other
     documents (Drive, another app) are copied into `.cache/pc-wayland/open` first (`FileBridge`). A folder and a
@@ -813,6 +824,8 @@ and tries again every 5 s.
 | zwp_input_method_manager_v2 (a Wayland input method such as Fcitx5: popup surface, keyboard grab) | 1 |
 | zwp_virtual_keyboard_manager_v1 (keys with a keymap of their own, as Fcitx5 forwards them) | 1 |
 | xdg_activation_v1 (raises the window's task) | 1 |
+| zxdg_exporter_v2, zxdg_importer_v2 (xdg-foreign: `set_parent_of` is `xdg_toplevel.set_parent`) | 1 |
+| xdg_wm_dialog_v1 (`set_modal`: the parent gets no input and focusing it raises the dialog) | 1 |
 | pc_tray_manager_v1 (ours, for pc-tray) | 1 |
 
 The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for the input method and virtual keyboard, see
@@ -823,7 +836,7 @@ The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for 
 | Path | What |
 | --- | --- |
 | `native/core` | Plain C++: regions, xdg configure/ack rules, popup positioning, scale math, keymap text, text-input state, formats and modifiers, minigbm handle, dmabuf checks, shm copy damage, cursor pixels, socket, task queue |
-| `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
+| `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, xdg-foreign and xdg-dialog (`foreign.cc`, `dialog.cc`), seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
 | `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
 | `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastStopReceiver`, `IconBitmaps` |
@@ -910,8 +923,10 @@ Clean places to add them:
 - xdg-open: programs that open links through GIO (`gtk_show_uri`, `g_app_info_launch_default_for_uri`)
   find the bundle's `capivaos-android.desktop` for http, https and mailto (`XDG_DATA_DIRS`); files of a type no
   Linux app takes reach Android only through the portal's `OpenURI` or `xdg-open`.
-- Portals: no window is told apart (`parent_window` is ignored): a screenshot is always the whole display, and
-  the picker and dialogs open as Android windows of their own. No `PickColor`, `SaveFiles`,
+- Portals: a screenshot is always the whole display (no single window). `parent_window` is honored for
+  `wayland:<handle>` (a window exported with xdg-foreign): the picker and the questions open over that window's
+  task. An X11 parent (`x11:<xid>`) is not supported: those dialogs open as Android windows of their own, as
+  when the app names no parent. No `PickColor`, `SaveFiles`,
   `RemoteDesktop`, `GlobalShortcuts`, `Email`, `Account`, `Wallpaper`, `Background` or `DynamicLauncher`.
 - ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
   picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and

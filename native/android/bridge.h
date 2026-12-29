@@ -29,6 +29,7 @@ public:
     virtual void onKeyMonitor(const std::string& container, const KeyReport& report) = 0;
     virtual void onTextInput(WindowId window, const TextInputReport& report) = 0;
     virtual void onInputPanel(WindowId window, bool isShown) = 0;
+    virtual void onWindowIdleInhibit(WindowId window, bool isInhibited) = 0;
     // The compositor thread is about to end (detach it from the VM).
     virtual void onThreadExit() {}
 };

@@ -186,6 +186,10 @@ void Presenter::onTextInput(WindowId window, const TextInputReport& report) { br
 
 void Presenter::onInputPanel(WindowId window, bool isShown) { bridge_.onInputPanel(window, isShown); }
 
+void Presenter::onWindowIdleInhibit(WindowId window, bool isInhibited) {
+    bridge_.onWindowIdleInhibit(window, isInhibited);
+}
+
 void Presenter::onPointerLock(WindowId window, bool isLocked) { bridge_.onPointerLock(window, isLocked); }
 
 Presenter::Node& Presenter::nodeFor(WindowLayers& window, const NodeState& state) {

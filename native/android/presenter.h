@@ -48,6 +48,7 @@ public:
     void onKeyMonitor(const std::string& container, const KeyReport& report) override;
     void onTextInput(WindowId window, const TextInputReport& report) override;
     void onInputPanel(WindowId window, bool isShown) override;
+    void onWindowIdleInhibit(WindowId window, bool isInhibited) override;
 
     // Runs `then` on the compositor thread once the sync_file `fence` signals (at once for -1).
     void afterFence(int fence, std::function<void()> then);

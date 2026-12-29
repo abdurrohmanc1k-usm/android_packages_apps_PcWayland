@@ -722,10 +722,11 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     closes the request or the connection ends. `CreateMonitor` reports a running session that never ends.
   - **Screenshot**: a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`; secure
     windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`.
-  - **ScreenCast** (version 4): the whole screen as a PipeWire video source, for OBS's "Screen Capture
+  - **ScreenCast** (version 4): a whole screen as a PipeWire video source, for OBS's "Screen Capture
     (PipeWire)", browsers' screen sharing and video calls. `AvailableSourceTypes` is 1 (monitor) and
-    `AvailableCursorModes` 1 (hidden: the pointer is not in the mirror). `Start` asks Android
-    (`portal.screencast_start`): a dialog asks the person, then `ScreenCastSession` mirrors display 0 into a private
+    `AvailableCursorModes` 7 (hidden, embedded and metadata). `Start` asks Android
+    (`portal.screencast_start`): a dialog asks the person, listing the displays when there are several (any of them
+    can be shared, not only the default one), then `ScreenCastSession` mirrors the one picked into a private
     `VirtualDisplay` (`VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR`, `CAPTURE_VIDEO_OUTPUT`) drawn into an `ImageReader`
     (RGBX_8888, linear buffers), and answers with its size and one end of a socketpair (BRIDGE.md, "The cast
     socket"). pc-portal starts the bundle's `pc-screencast` with it: a `Video/Source` node in the container's
@@ -735,6 +736,19 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     sees its session close. A rotation or a new resolution renegotiates the stream with the new size. OBS keeps its
     canvas and the source's place on it: after a rotation the portrait picture runs past a landscape canvas, and
     OBS stripes the part outside it (Transform > Fit to screen, or the canvas size in its Video settings).
+    The pointer follows the app's `cursor_mode`. Embedded: Android's own pointer is part of the picture (the mirror
+    carries the pointer layer). Hidden and metadata: the pointer must stay out of the picture, so `ScreenCastSession`
+    puts a one-pixel, nearly transparent trusted overlay window on the display (`PRIVATE_FLAG_TRUSTED_OVERLAY`,
+    `INPUT_FEATURE_SENSITIVE_FOR_PRIVACY`), which makes Android mark the pointer's layer to stay out of mirrors; if
+    Android refuses the window, the cast is an embedded one and `Start` says so. Metadata also covers the display with
+    an input spy (`INPUT_FEATURE_SPY`, takes no event) to read where the mouse is, and `pc-screencast` puts the place
+    and a plain arrow (the system pointer's shape is not known) in `SPA_META_Cursor` of each buffer, sending an
+    empty buffer when only the pointer moved. A `persist_mode` shows "Do not ask again for this app" in the dialog;
+    when ticked, Android answers with a restore token that pc-portal returns as `restore_data` (`capivaos`, 1,
+    token) and `persist_mode`. The next `Start` of that app with the token, for a display that is still there,
+    shares at once without the dialog. The person revokes the shares in the app's "App info", Screen sharing
+    (`ScreenCastGrantsActivity`); a mode 1 share goes with the container's session, an app without an id is not
+    remembered.
   - **Print**: `PreparePrint` gives the app's settings back as they are; `Print` sends the PDF the app made, and
     Android's print dialog (`PrintManager`) chooses the printer, pages and copies. Only PDF is printed.
   - **Access**: xdg-desktop-portal's permission questions (a sandboxed app's screenshot, the camera, the
@@ -826,7 +840,7 @@ The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for 
 | `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
 | `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
-| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastStopReceiver`, `IconBitmaps` |
+| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastGrants`, `ScreenCastGrantsActivity`, `CastDisplays`, `CastChoices`, `CastPointer`, `ScreenCastStopReceiver`, `IconBitmaps` |
 | `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
 
 ## Tests
@@ -913,11 +927,18 @@ Clean places to add them:
 - Portals: no window is told apart (`parent_window` is ignored): a screenshot is always the whole display, and
   the picker and dialogs open as Android windows of their own. No `PickColor`, `SaveFiles`,
   `RemoteDesktop`, `GlobalShortcuts`, `Email`, `Account`, `Wallpaper`, `Background` or `DynamicLauncher`.
-- ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
-  picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and
-  `restore_data` are ignored). Secure windows come out black. DmaBuf needs the consumer to import LINEAR buffers;
+- ScreenCast: whole displays only, no single window (`AvailableSourceTypes` is 1: sharing one Linux window needs
+  the compositor to stream that surface's buffers, see "Window capture" below), no Android sound. A metadata
+  cast's pointer is a plain arrow, not the shape the system draws over each app. Hidden and metadata casts need
+  Android to accept the trusted overlay window; without it the pointer stays in the picture. Secure windows come
+  out black. DmaBuf needs the consumer to import LINEAR buffers;
   the MemFd copy needs the gralloc's buffers to be mappable. While Android's buffer pool grows (the first frames),
   the stream's buffers are negotiated again with each new one.
+  Window capture, what it takes: the compositor taps a toplevel's committed buffers (its own `Scene` hook, on the
+  compositor thread) and forwards the client's dmabufs on the cast socket (shm buffers need a copy); the buffer is
+  not released to the client until pc-screencast releases the slot, which starves a client that triples its
+  buffers, so a copy into a pool of ours is the realistic route; subsurfaces and popups have to be composited into
+  that picture; the dialog lists the container's windows (`WindowHub`) and a closed window ends the cast.
 - Taskbar: a window's app is fixed when it opens. An app that changes its app_id after mapping keeps
   the first one there.
 - Icons: PNG and SVG (drawn by `core/Svg.kt` and `SvgRenderer`: paths, basic shapes, groups,

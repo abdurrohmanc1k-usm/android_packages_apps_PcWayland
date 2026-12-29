@@ -145,7 +145,7 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | `portal.print` | `title`, `fd` 0, `fds` 1: the PDF | Android's print dialog | none (1 when nothing was printed) |
 | `portal.access` | `app_id`, `title`, `subtitle`, `body`, `grant_label`, `deny_label` | a dialog; empty labels are Android's | none (0 granted, 1 denied) |
 | `portal.inhibit` | `idle`, `suspend`, `app_id`, `reason` | a wake lock: the screen stays on for `idle`, the device awake for `suspend` only | no answer |
-| `portal.screencast_start` | `app_id`, `display` (0; another display is refused) | a dialog; on yes, display 0 mirrored for the container (see "The cast socket") | none; `width`, `height` and the cast socket (`fds` 1) when 0 |
+| `portal.screencast_start` | `app_id`, `display` (optional: a display id the app named; without it the dialog lists the displays), `cursor_mode` (`hidden` when absent, `embedded`, `metadata`), `persist_mode` (0, 1 or 2), `restore_token` (what Android answered last time, may be empty) | a dialog (display to pick, "do not ask again" when `persist_mode` is above 0 and `app_id` is not empty); on yes, the display mirrored for the container (see "The cast socket"). A `restore_token` that is the app's remembered share, for a display that is still there, skips the dialog | none; `width`, `height`, `cursor_mode`, `restore_token`, `persist_mode` and the cast socket (`fds` 1) when 0 |
 | `portal.screencast_stop` | the `id` of the start | ends that cast; a dialog still open for it starts nothing | no answer |
 | `portal.uninhibit` | the `id` of the inhibit | releases it | no answer |
 | `portal.shortcuts_bind` | `app_id`, `ids`, `descriptions`, `triggers` (side by side; a trigger is the shortcuts spec's, `CTRL+ALT+a`, or empty) | a dialog for the shortcuts it does not know for this container and app whose keys are free (none: no dialog); a "yes" keeps them | none; `ids`, `descriptions`, `triggers` of the bound ones (`triggers` as read, `Alt+Space`); a "no" answers 0 with the ones bound before |
@@ -167,8 +167,13 @@ it still holds again after the next hello.
 `{"type":"portal.response","id":4,"response":0,"paths":["/home/ana/Download/a.pdf"]}`: `response` is the
 portal's (0 done, 1 cancelled by the person, 2 failed).
 
-A started screen cast: `{"type":"portal.response","id":9,"response":0,"paths":[],"width":1920,"height":1080,"fds":1}`.
-The cast runs until its socket closes on either side, `portal.screencast_stop`, or the end of the connection
+A started screen cast: `{"type":"portal.response","id":9,"response":0,"paths":[],"width":1920,"height":1080,"cursor_mode":"embedded","restore_token":"","persist_mode":0,"fds":1}`.
+`cursor_mode` is what the cast really does with the pointer: `hidden` and `metadata` casts keep Android's pointer
+out of the picture with a trusted overlay window, and when Android refuses that window the cast is an `embedded` one.
+`restore_token` is empty and `persist_mode` 0 unless the person asked to remember the share (and the app has an id);
+`persist_mode` 2 lasts until the person revokes it (App info of a Linux app, Screen sharing), 1 until the container's
+session ends. Android keeps the token with the app's id and the display's unique id; apps without an id are not
+remembered. The cast runs until its socket closes on either side, `portal.screencast_stop`, or the end of the connection
 (Android stops every cast of the connection). A connection runs 4 casts at most.
 
 ### Android to client: shortcuts and remote control
@@ -192,7 +197,8 @@ message is one packet of 80 bytes, little endian:
 
 ```c
 struct Message {
-    uint32_t type;        // 1 buffer, 2 frame (Android to client); 3 release (client to Android); 4 clear (Android)
+    uint32_t type;        // 1 buffer, 2 frame (Android to client); 3 release (client to Android); 4 clear (Android);
+                          // 5 cursor image, 6 cursor move (Android, metadata casts only)
     uint32_t slot;        // a buffer of Android's pool; never reused within a cast
     uint32_t width, height;
     uint32_t format;      // DRM fourcc (XBGR8888 for Android's RGBX_8888)
@@ -212,6 +218,14 @@ struct Message {
   copied or dropped).
 - `clear`: the display changed size; every slot is forgotten (Android does not wait for their releases) and
   new `buffer` messages follow with the new size.
+
+- `cursor image` (metadata casts): the pointer's picture, `width` by `height` pixels (64 at most), `format` DRM
+  ABGR8888 (RGBA bytes), `strides[0]` its row size, `offsets[0]` and `offsets[1]` the hotspot; one memfd with the pixels
+  rides on the packet (`planes` 1). It is a plain arrow: the shape the system pointer takes over an app is not known.
+- `cursor move` (metadata casts): the pointer is at (`width`, `height`), two signed pixels on the cast's display; `format`
+  is 1 while a mouse pointer is on it. Android sends at most one every 16 ms and may drop one when the container
+  reads slowly. pc-screencast writes the newest into `SPA_META_Cursor` of every buffer, and sends an empty buffer
+  (`SPA_CHUNK_FLAG_CORRUPTED`) with it when the pointer moved and the screen did not.
 
 Android ends the cast by shutting the socket down (the notification's Stop, `portal.screencast_stop`, the end of
 the bridge connection); pc-screencast then ends, and pc-portal tells the app that the session closed.

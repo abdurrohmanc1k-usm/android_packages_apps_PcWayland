@@ -46,11 +46,16 @@
     <string name="screencast_sharing_text">Toque em Parar para encerrar.</string>
     <string name="screencast_stop">Parar</string>
     <string name="screencast_failed">Não foi possível compartilhar a tela. Tente de novo.</string>
+    <string name="screencast_remember">Não perguntar de novo para este app</string>
+    <string name="screencast_grants_title">Compartilhamento de tela sem perguntar</string>
+    <string name="screencast_grants_none">Nenhum app compartilha a tela sem perguntar.</string>
+    <string name="screencast_grants_revoke">Revogar</string>
     <string name="drag_default_label">Item</string>
     <string name="not_responding_title">%1$s não está respondendo</string>
     <string name="not_responding_close">Fechar app</string>
     <string name="not_responding_wait">Aguardar</string>
     <string name="app_info_shortcuts">Atalhos globais</string>
+    <string name="app_info_screencasts">Compartilhamento de tela</string>
     <string name="shortcuts_title">Permitir atalhos globais para %1$s?</string>
     <string name="shortcuts_title_unknown">Permitir atalhos globais para um app de %1$s?</string>
     <string name="shortcuts_refused">Indisponíveis, as teclas já estão em uso: %1$s</string>

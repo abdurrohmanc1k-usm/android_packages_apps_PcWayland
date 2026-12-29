@@ -16,6 +16,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 namespace pccast {
 namespace {
@@ -41,6 +42,10 @@ constexpr uint32_t kMaxFps = 60;
 constexpr uint32_t kMaxSlots = 16;
 constexpr int kMemfdBuffers = 4;
 constexpr uint64_t kTickMs = 100;
+// The biggest pointer picture Android sends and its cursor meta holds (header, bitmap header, RGBA pixels).
+constexpr uint32_t kCursorMaxSide = 64;
+constexpr uint32_t kCursorMetaMinimum = sizeof(spa_meta_cursor) + sizeof(spa_meta_bitmap);
+constexpr uint32_t kCursorMetaMaximum = kCursorMetaMinimum + kCursorMaxSide * kCursorMaxSide * kBytesPerPixel;
 // Android sends its first buffer with the first frame of the mirror, right after the person agreed.
 constexpr uint64_t kStartTimeoutMs = 10000;
 
@@ -123,9 +128,24 @@ const spa_pod* buildHeaderMeta(spa_pod_builder* builder) {
         SPA_PARAM_META_size, SPA_POD_Int(int(sizeof(spa_meta_header)))));
 }
 
+// The pointer rides in the buffers of a metadata cast; the consumer asks for the same meta from its side.
+const spa_pod* buildCursorMeta(spa_pod_builder* builder) {
+    return static_cast<const spa_pod*>(spa_pod_builder_add_object(
+        builder, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+        SPA_PARAM_META_size,
+        SPA_POD_CHOICE_RANGE_Int(int(kCursorMetaMaximum), int(kCursorMetaMinimum), int(kCursorMetaMaximum))));
+}
+
+uint64_t nowNs() {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return uint64_t(now.tv_sec) * 1000000000ull + uint64_t(now.tv_nsec);
+}
+
 }  // namespace
 
-Producer::Producer(pw_main_loop* loop, int socket) : loop_(loop), socket_(socket) {
+Producer::Producer(pw_main_loop* loop, int socket, bool isCursorMetadata)
+    : loop_(loop), socket_(socket), isCursorMetadata_(isCursorMetadata) {
     pw_loop* l = pw_main_loop_get_loop(loop);
     pw_properties* props = pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", PW_KEY_NODE_NAME, "pc-screencast",
                                              PW_KEY_NODE_DESCRIPTION, "Android screen", nullptr);
@@ -168,6 +188,8 @@ void Producer::onSocket(uint32_t mask) {
             {kMessageBuffer, [](Producer& p, const Message& m, std::vector<int>& f) { p.onBuffer(m, f); }},
             {kMessageFrame, [](Producer& p, const Message& m, std::vector<int>&) { p.onFrame(m); }},
             {kMessageClear, [](Producer& p, const Message&, std::vector<int>&) { p.onClear(); }},
+            {kMessageCursorImage, [](Producer& p, const Message& m, std::vector<int>& f) { p.onCursorImage(m, f); }},
+            {kMessageCursorMove, [](Producer& p, const Message& m, std::vector<int>&) { p.onCursorMove(m); }},
         };
         auto handler = kHandlers.find(message.type);
         if (handler != kHandlers.end()) handler->second(*this, message, fds);
@@ -226,6 +248,80 @@ void Producer::onClear() {
         if (!slot.bound) unbound.push_back(id);
     }
     for (uint32_t id : unbound) eraseSlot(id);
+}
+
+// The pointer's picture: RGBA pixels in the message's memfd, copied out so that the fd can close.
+void Producer::onCursorImage(const Message& message, std::vector<int>& fds) {
+    uint64_t size = uint64_t(message.width) * message.height * kBytesPerPixel;
+    bool isValid = message.planes == 1 && !fds.empty() && message.width && message.height &&
+                   message.width <= kCursorMaxSide && message.height <= kCursorMaxSide &&
+                   message.strides[0] == message.width * kBytesPerPixel && sizeOf(fds[0]) >= size;
+    if (!isValid) return;
+    void* map = mmap(nullptr, size, PROT_READ, MAP_SHARED, fds[0], 0);
+    if (map == MAP_FAILED) return;
+    cursor_.width = message.width;
+    cursor_.height = message.height;
+    cursor_.hotspotX = int32_t(message.offsets[0]);
+    cursor_.hotspotY = int32_t(message.offsets[1]);
+    cursor_.pixels.assign(static_cast<const uint8_t*>(map), static_cast<const uint8_t*>(map) + size);
+    munmap(map, size);
+    sendCursorOnly();
+}
+
+void Producer::onCursorMove(const Message& message) {
+    cursor_.x = int32_t(message.width);
+    cursor_.y = int32_t(message.height);
+    cursor_.isVisible = message.format != 0;
+    sendCursorOnly();
+}
+
+// The pointer moved while the screen did not (Android draws nothing then): an empty buffer carries it. When a frame
+// waits, that one does.
+void Producer::sendCursorOnly() {
+    if (!isCursorMetadata_ || state_ != PW_STREAM_STATE_STREAMING || !hasFormat_ || pending_) return;
+    drain();
+    if (owned_.empty()) return;
+    pw_buffer* buffer = *owned_.begin();
+    spa_buffer* b = buffer->buffer;
+    for (uint32_t d = 0; d < b->n_datas; d++) {
+        b->datas[d].chunk->offset = 0;
+        b->datas[d].chunk->size = 0;
+        b->datas[d].chunk->flags = SPA_CHUNK_FLAG_CORRUPTED;
+    }
+    auto* header = static_cast<spa_meta_header*>(spa_buffer_find_meta_data(b, SPA_META_Header, sizeof(spa_meta_header)));
+    if (header) {
+        header->flags = SPA_META_HEADER_FLAG_CORRUPTED;
+        header->offset = 0;
+        header->pts = int64_t(nowNs());
+        header->dts_offset = 0;
+        header->seq = pendingSequence_;
+    }
+    writeCursor(buffer);
+    owned_.erase(buffer);
+    pw_stream_queue_buffer(stream_, buffer);
+}
+
+// SPA_META_Cursor of a buffer: the position and hotspot, and the picture whenever one is known (a consumer that
+// connects later has not seen the earlier ones). A meta that the consumer did not ask for is not there.
+void Producer::writeCursor(pw_buffer* buffer) const {
+    if (!isCursorMetadata_) return;
+    spa_meta* meta = spa_buffer_find_meta(buffer->buffer, SPA_META_Cursor);
+    if (!meta || meta->size < sizeof(spa_meta_cursor)) return;
+    auto* cursor = static_cast<spa_meta_cursor*>(meta->data);
+    cursor->id = cursor_.isVisible ? 1 : 0;
+    cursor->flags = 0;
+    cursor->position = SPA_POINT(cursor_.x, cursor_.y);
+    cursor->hotspot = SPA_POINT(cursor_.hotspotX, cursor_.hotspotY);
+    cursor->bitmap_offset = 0;
+    size_t bitmapSize = cursor_.pixels.size();
+    if (!bitmapSize || meta->size < kCursorMetaMinimum + bitmapSize) return;
+    cursor->bitmap_offset = sizeof(spa_meta_cursor);
+    auto* bitmap = reinterpret_cast<spa_meta_bitmap*>(static_cast<uint8_t*>(meta->data) + cursor->bitmap_offset);
+    bitmap->format = SPA_VIDEO_FORMAT_RGBA;
+    bitmap->size = SPA_RECTANGLE(cursor_.width, cursor_.height);
+    bitmap->stride = int32_t(cursor_.width * kBytesPerPixel);
+    bitmap->offset = sizeof(spa_meta_bitmap);
+    std::memcpy(reinterpret_cast<uint8_t*>(bitmap) + bitmap->offset, cursor_.pixels.data(), bitmapSize);
 }
 
 void Producer::release(uint32_t slot) {
@@ -299,15 +395,16 @@ Producer::BufferPlan Producer::planBuffers() const {
 void Producer::announceBuffers() {
     bool isFormatOfShape = negotiatedWidth_ == shape_.width && negotiatedHeight_ == shape_.height;
     if (!hasFormat_ || !isFormatOfShape || (isDmabuf_ && !countLiveSlots())) return;
-    uint8_t storage[1024];
+    uint8_t storage[1536];
     spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof storage);
     BufferPlan plan = planBuffers();
-    const spa_pod* params[] = {
+    std::vector<const spa_pod*> params = {
         buildBuffers(&builder, plan.count, plan.minimum, plan.maximum, plan.planes, plan.stride, negotiatedHeight_,
                      plan.dataType),
         buildHeaderMeta(&builder),
     };
-    pw_stream_update_params(stream_, params, 2);
+    if (isCursorMetadata_) params.push_back(buildCursorMeta(&builder));
+    pw_stream_update_params(stream_, params.data(), uint32_t(params.size()));
 }
 
 void Producer::onStateChanged(pw_stream_state state, const char* error) {
@@ -454,6 +551,7 @@ void Producer::deliver() {
     }
     if (!fill(buffer, slot)) return release(id);
     stamp(buffer);
+    writeCursor(buffer);
     owned_.erase(buffer);
     pw_stream_queue_buffer(stream_, buffer);
     slot.isQueued = isDmabuf_;

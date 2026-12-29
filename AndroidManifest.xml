@@ -588,6 +588,16 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.PcWayland.Invisible" />
 
+        <!-- The screen shares Linux apps may repeat without asking, where the person revokes them
+             (ScreenCastGrants): from a Linux app's "App info". -->
+        <activity
+            android:name=".ScreenCastGrantsActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:theme="@style/Theme.PcWayland.Invisible" />
+
         <!-- The Stop button of a remote control notification (LinuxRemoteInput). -->
         <receiver
             android:name=".RemoteInputStopReceiver"

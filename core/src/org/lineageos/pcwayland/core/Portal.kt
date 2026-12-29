@@ -16,11 +16,15 @@ object Portal {
     /** Inhibitions a connection may hold at once. */
     const val MAX_INHIBITIONS = 32
 
-    /** The only display a screen cast shows for now (Display.DEFAULT_DISPLAY). */
+    /** The display a screen cast shows when nobody picks another (Display.DEFAULT_DISPLAY). */
     const val CAST_DISPLAY = 0
 
     /** Screen casts a connection may run at once. */
     const val MAX_CASTS = 4
+
+    /** The portal's persist_mode: 1 is kept until the app's session ends, 2 until the person revokes it. */
+    const val PERSIST_WHILE_RUNNING = 1
+    const val PERSIST_UNTIL_REVOKED = 2
 
     /** Shortcuts one bind request may name; remote control sessions a connection may run at once. */
     const val MAX_SHORTCUTS = 32
@@ -91,10 +95,19 @@ sealed interface PortalRequest {
     data class Uninhibit(override val id: Long) : PortalRequest
 
     /**
-     * The whole of [display], for a Linux app's screen cast (ScreenCast's Start), once the person agrees. [appId] is
-     * the app's, as xdg-desktop-portal knows it (often empty outside Flatpak).
+     * A whole display for a Linux app's screen cast (ScreenCast's Start), once the person agrees. [appId] is the
+     * app's, as xdg-desktop-portal knows it (often empty outside Flatpak). [display] is the one the app named; null
+     * lets the person pick. [cursor] is what the app asked for, [persistMode] the portal's persist_mode (0 ask
+     * every time, 1 until the app ends, 2 until revoked) and [restoreToken] what Android gave the app last time.
      */
-    data class ScreenCastStart(override val id: Long, val appId: String, val display: Int) : PortalRequest
+    data class ScreenCastStart(
+        override val id: Long,
+        val appId: String,
+        val display: Int?,
+        val cursor: CastCursor = CastCursor.HIDDEN,
+        val persistMode: Int = 0,
+        val restoreToken: String = "",
+    ) : PortalRequest
 
     /** The cast that [ScreenCastStart] of the same id started is over (the portal session closed). */
     data class ScreenCastStop(override val id: Long) : PortalRequest
@@ -134,6 +147,7 @@ sealed interface PortalRequest {
         private const val MAX_TYPES = 32
         private const val MAX_TEXT_CHARS = 1000
         private const val MAX_APP_ID_CHARS = 255
+        private const val MAX_TOKEN_CHARS = 64
         private val HOME = Regex("/home/[a-z_][a-z0-9_.-]{0,31}|" + Regex.escape(OpenWith.ANDROID_STORAGE))
         private val MIME = Regex("[a-z0-9.+*-]+/[a-z0-9.+*-]+")
         private val ANY_FILE = listOf("*/*")
@@ -150,8 +164,11 @@ sealed interface PortalRequest {
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },
             "uninhibit" to { _, id -> Uninhibit(id) },
             "screencast_start" to { m, id ->
-                ScreenCastStart(id, textOf(m, "app_id").take(MAX_APP_ID_CHARS), (m.long("display") ?: 0L).toInt())
-                    .takeIf { it.display == Portal.CAST_DISPLAY }
+                ScreenCastStart(
+                    id, appIdOf(m), m.long("display")?.takeIf { it >= 0 }?.toInt(), CastCursor.of(m.string("cursor_mode")),
+                    (m.long("persist_mode") ?: 0L).toInt().coerceIn(0, Portal.PERSIST_UNTIL_REVOKED),
+                    textOf(m, "restore_token").take(MAX_TOKEN_CHARS),
+                )
             },
             "screencast_stop" to { _, id -> ScreenCastStop(id) },
             "shortcuts_bind" to { m, id -> ShortcutsBind(id, appIdOf(m), wishesOf(m)) },
@@ -228,12 +245,17 @@ object PortalReplies {
         mapOf("id" to id, "response" to response, "paths" to paths),
     )
 
-    /** A screen cast started: the mirror's size; the line carries the cast socket (BRIDGE.md, "The cast socket"). */
-    fun castStarted(id: Long, width: Int, height: Int) = BridgeMessage(
+    /**
+     * A screen cast started: the mirror's size and position, the cursor mode it really has (a metadata cast that
+     * could not hide the pointer is an embedded one), the [restoreToken] to remember it by and the persist mode it
+     * got ("", 0 when nothing is remembered); the line carries the cast socket (BRIDGE.md, "The cast socket").
+     */
+    fun castStarted(id: Long, width: Int, height: Int, cursor: CastCursor, restoreToken: String, persistMode: Int) = BridgeMessage(
         "${Portal.SERVICE}.response",
         mapOf(
             "id" to id, "response" to Portal.RESPONSE_OK, "paths" to emptyList<String>(),
-            "width" to width.toLong(), "height" to height.toLong(),
+            "width" to width.toLong(), "height" to height.toLong(), "cursor_mode" to cursor.wire,
+            "restore_token" to restoreToken, "persist_mode" to persistMode.toLong(),
         ),
     )
 
@@ -294,4 +316,24 @@ object PortalFiles {
 
     /** Android prints PDF only: GTK and Qt send PDF through the portal. */
     fun isPdf(head: ByteArray) = head.size >= PDF_MAGIC.size && head.copyOf(PDF_MAGIC.size).contentEquals(PDF_MAGIC)
+}
+
+/** What a screen cast does with the pointer (ScreenCast's cursor_mode, as BRIDGE.md names them). */
+enum class CastCursor(val wire: String) {
+    /** The pointer is not in the picture. */
+    HIDDEN("hidden"),
+
+    /** Android's own pointer is part of the picture. */
+    EMBEDDED("embedded"),
+
+    /** The pointer is not in the picture; its place and look come with each frame. */
+    METADATA("metadata"),
+    ;
+
+    /** True when the picture must come without Android's pointer. */
+    val isPointerOutOfPicture get() = this != EMBEDDED
+
+    companion object {
+        fun of(wire: String?) = entries.firstOrNull { it.wire == wire } ?: HIDDEN
+    }
 }

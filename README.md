@@ -274,7 +274,7 @@ Android gives a pad's buttons as keys.
 **Text input** (`zwp_text_input_manager_v3` 2, `native/wl/text_input.cc`, `WaylandIme`): Android's input
 method (the on-screen keyboard, Gboard, CJK input methods, a hardware keyboard through an input method) types
 into Linux apps that use text-input v3: GTK 3 and 4, Qt 6 (`QT_IM_MODULE=wayland` or unset), Chromium and
-Electron with `--enable-wayland-ime --wayland-text-input-version=3`. The text-input focus follows the keyboard
+Electron with `--enable-wayland-ime --wayland-text-input-version=3` (without flags they use v1, below). The text-input focus follows the keyboard
 focus. When the focused surface commits an enabled text input, the compositor reports it to its window
 (`TextInputReport`): `WaylandView` becomes a text editor (`onCheckIsTextEditor`, `onCreateInputConnection`),
 the content hint and purpose become the `EditorInfo` (`core/TextInput.kt`, `TextInputMapping`: email, URL,
@@ -291,6 +291,20 @@ The client's surrounding text answers `getTextBeforeCursor`, `getTextAfterCursor
 to window pixels) goes to `updateCursorAnchorInfo`, which places the candidates of CJK input methods and a
 floating keyboard. `show_input_panel` and `hide_input_panel` show and hide the keyboard. A disable hides it
 after 150 ms, so moving from one field to the next keeps it up. One text input is served at a time.
+
+**Text input v1** (`zwp_text_input_manager_v1` 1, `native/wl/text_input_v1.cc`): Chromium and Electron (VS Code,
+Slack, Discord, Obsidian) use it with no flags, so their text fields get Android's keyboard and input methods
+like the v3 apps, through the same `WaylandIme`. `activate` names the surface (and seat) itself: the text input
+is served once that surface, or one inside its tree, has the keyboard, and `enter` goes out then; `deactivate`,
+or the surface losing the keyboard, sends `leave`. `commit_state` plays `commit` (the serial it carries is the
+one the events send back), `show_input_panel` and `hide_input_panel` show and hide the keyboard, `reset` tells
+Android the text changed outside, and with no `set_content_type` the default hints (completion, correction,
+capitalization) apply. v1's content purposes are mapped to v3's (date, time, datetime and terminal move up by one
+for `pin`). What the input method does goes out as `delete_surrounding_text` and `commit_string`, and the
+composing text as `preedit_cursor`, `preedit_styling` (underlined) and `preedit_string`. Enter and Backspace are
+real keys from the keyboard (the v1 text input has no submit action, so Android sends its Enter key; the
+`keysym` event is not used). `set_preferred_language`, `invoke_action` and the language, text direction and
+`modifiers_map` events are accepted and ignored. v1 and v3 apps share the one served text input.
 
 **Wayland input methods** (`zwp_input_method_manager_v2` 1 and `zwp_virtual_keyboard_manager_v1` 1,
 `native/wl/input_method.cc`, `native/wl/virtual_keyboard.cc`): an input method running inside the container
@@ -888,6 +902,7 @@ and tries again every 5 s.
 | zwp_pointer_gestures_v1 (swipe, pinch, hold) | 3 |
 | zwp_tablet_manager_v2 (a tablet, pen and eraser, while Android has a stylus; no pad) | 1 |
 | zwp_text_input_manager_v3 (Android's input method; submit action, input panel) | 2 |
+| zwp_text_input_manager_v1 (the same input method for Chromium and Electron without flags) | 1 |
 | zwp_input_method_manager_v2 (a Wayland input method such as Fcitx5: popup surface, keyboard grab) | 1 |
 | zwp_virtual_keyboard_manager_v1 (keys with a keymap of their own, as Fcitx5 forwards them) | 1 |
 | xdg_activation_v1 (raises the window's task) | 1 |
@@ -963,9 +978,8 @@ dmabufs it passes on (`fd use` on `hal_graphics_allocator`, read and map of the 
 
 Clean places to add them:
 
-- **Older text input**: `zwp_text_input_v1` (Chromium and Electron without `--wayland-text-input-version=3`)
-  and the old `zwp_input_method_v1`; preedit hints and the language event of text-input v3 2; the cursor rectangle
-  is applied at the text input's commit, not at the next `wl_surface.commit`.
+- **Older input method protocol**: the old `zwp_input_method_v1`; preedit hints and the language event of
+  text-input v3 2; the cursor rectangle is applied at the text input's commit, not at the next `wl_surface.commit`.
 - **Per-app volume**: each container is one Android stream; its apps mix in its PipeWire.
 - Touch shape and orientation (`wl_touch` 6), pinch rotation, tablet pads, `zwp_confined_pointer_v1` activation,
   `linux-drm-syncobj-v1` (explicit sync), YUV formats other than NV12 and P010 (YUYV, YV12),

@@ -86,6 +86,7 @@ int onChooseApplication(sd_bus_message* m, void* userdata, sd_bus_error*) {
     JsonObject line;
     line.text("type", "portal.choose_app").number("id", int64_t(id)).text("app_id", appId).text("uri", uri);
     line.raw("choices", writeStringList(choices)).raw("names", writeStringList(names)).text("last_choice", lastChoice);
+    line.text("parent_window", parent);
     return portal.ask(m, handle, id, line, writeChoice);
 }
 

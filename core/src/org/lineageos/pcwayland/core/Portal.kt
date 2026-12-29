@@ -113,7 +113,13 @@ sealed interface PortalRequest {
     ) : PortalRequest
 
     /** Files named [names] to save in one folder of the storage, which the person picks; the picker's folder gets them made. */
-    data class SaveFiles(override val id: Long, val home: String, val title: String, val names: List<String>) : PortalRequest
+    data class SaveFiles(
+        override val id: Long,
+        val home: String,
+        val title: String,
+        val names: List<String>,
+        override val parentWindow: String = "",
+    ) : PortalRequest
 
     /** The screen, saved into the home's Pictures/Screenshots. */
     data class Screenshot(override val id: Long, val home: String) : PortalRequest
@@ -125,7 +131,12 @@ sealed interface PortalRequest {
      * AppChooser: the person picks one of [choices] (the last one chosen, [lastChoice], first). The answer is the
      * chosen id.
      */
-    data class ChooseApp(override val id: Long, val appId: String, val choices: List<AppChoice>) : PortalRequest
+    data class ChooseApp(
+        override val id: Long,
+        val appId: String,
+        val choices: List<AppChoice>,
+        override val parentWindow: String = "",
+    ) : PortalRequest
 
     /**
      * A draft for an Android mail app: the recipients, the text, and the files in the line's fds ([attachmentNames] side
@@ -145,7 +156,13 @@ sealed interface PortalRequest {
      * Who the person is (Account's GetUserInformation): the Android user's name and photo, once the person agrees. [reason] is
      * the app's, in its words; [home] is where the photo is saved.
      */
-    data class Account(override val id: Long, val home: String, val appId: String, val reason: String) : PortalRequest
+    data class Account(
+        override val id: Long,
+        val home: String,
+        val appId: String,
+        val reason: String,
+        override val parentWindow: String = "",
+    ) : PortalRequest
 
     /**
      * Location fixes for a GeoClue client of the container ([accuracy] is GeoClue's level, 0 to 5), until [LocationStop] of the
@@ -162,7 +179,7 @@ sealed interface PortalRequest {
     data class LocationStop(override val id: Long) : PortalRequest
 
     /** The picture in the line's fd as the Android wallpaper, once the person agrees: [setOn] is "background", "lockscreen" or "both". */
-    data class Wallpaper(override val id: Long, val setOn: String) : PortalRequest
+    data class Wallpaper(override val id: Long, val setOn: String, override val parentWindow: String = "") : PortalRequest
 
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String, override val parentWindow: String = "") : PortalRequest
@@ -254,11 +271,11 @@ sealed interface PortalRequest {
             },
             "save_files" to { m, id ->
                 val names = stringsOf(m, "names").map(OpenWith::safeNameOf).take(MAX_SAVE_FILES)
-                homeOf(m)?.let { SaveFiles(id, it, titleOf(m), names) }?.takeIf { names.isNotEmpty() }
+                homeOf(m)?.let { SaveFiles(id, it, titleOf(m), names, parentOf(m)) }?.takeIf { names.isNotEmpty() }
             },
             "screenshot" to { m, id -> homeOf(m)?.let { Screenshot(id, it) } },
             "choose_app" to { m, id ->
-                ChooseApp(id, appIdOf(m), choicesOf(m)).takeIf { it.choices.isNotEmpty() }
+                ChooseApp(id, appIdOf(m), choicesOf(m), parentOf(m)).takeIf { it.choices.isNotEmpty() }
             },
             "email" to { m, id ->
                 Email(
@@ -267,12 +284,12 @@ sealed interface PortalRequest {
                     m.string("body").orEmpty().take(MAX_BODY_CHARS), stringsOf(m, "names").take(Bridge.MAX_FDS_PER_LINE),
                 )
             },
-            "account" to { m, id -> homeOf(m)?.let { Account(id, it, appIdOf(m), textOf(m, "reason")) } },
+            "account" to { m, id -> homeOf(m)?.let { Account(id, it, appIdOf(m), textOf(m, "reason"), parentOf(m)) } },
             "location_start" to { m, id ->
                 LocationStart(id, appIdOf(m), (m.long("accuracy") ?: 0L).toInt(), m.long("distance") ?: 0L, m.long("time") ?: 0L)
             },
             "location_stop" to { _, id -> LocationStop(id) },
-            "wallpaper" to { m, id -> Wallpaper(id, textOf(m, "set_on")) },
+            "wallpaper" to { m, id -> Wallpaper(id, textOf(m, "set_on"), parentOf(m)) },
             "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m), parentOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },

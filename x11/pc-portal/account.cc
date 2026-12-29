@@ -42,7 +42,7 @@ int onGetUserInformation(sd_bus_message* m, void* userdata, sd_bus_error*) {
     uint64_t id = portal.nextId();
     JsonObject line;
     line.text("type", "portal.account").number("id", int64_t(id)).text("home", home ? home : "");
-    line.text("app_id", appId).text("reason", reason);
+    line.text("app_id", appId).text("reason", reason).text("parent_window", parent);
     return portal.ask(m, handle, id, line, writeInformation);
 }
 

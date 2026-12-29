@@ -802,13 +802,13 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   and talks to Android over the bridge (`BRIDGE.md`, service `portal`), each request answered by its id. It writes
   its messages, and those of the `pc-screencast` it starts, to `/var/tmp/pc-portal.log` in the container (cut at
   64 KiB), which reaches PcDiagnostics' log zip through pc-containerd's `base_logs`:
-  - **Parent window**: every request that shows something (FileChooser, Access, Print, ScreenCast and
-    RemoteDesktop `Start`, GlobalShortcuts `BindShortcuts`) passes the app's `parent_window` on (`parent_window` in the
-    bridge line). `wayland:<handle>` is a window the app exported with `zxdg_exporter_v2`: `LinuxPortal` asks the
-    compositor which window the handle names (`nativeAskHandleWindow`) and starts `PortalActivity` from that window's
-    Activity, so the question and the document picker open in the parent's task, on its display, as an
-    `xdg_toplevel.set_parent` dialog does. An unknown handle, an X11 parent (`x11:<xid>`) or none opens them in a task
-    of their own, as before.
+  - **Parent window**: every request that shows something (FileChooser, Access, Print, ScreenCast and RemoteDesktop
+    `Start`, GlobalShortcuts `BindShortcuts`, AppChooser, Account, Wallpaper) passes the app's `parent_window` on
+    (`parent_window` in the bridge line). `wayland:<handle>` is a window the app exported with `zxdg_exporter_v2`:
+    `LinuxPortal` asks the compositor which window the handle names (`nativeAskHandleWindow`) and starts
+    `PortalActivity` from that window's Activity, so the question and the document picker open in the parent's task,
+    on its display, as an `xdg_toplevel.set_parent` dialog does. An unknown handle, an X11 parent (`x11:<xid>`) or
+    none opens them in a task of their own, as before.
   - **FileChooser**: `OpenFile` (files or a folder, the filters' mime types) and `SaveFile` open Android's
     document picker (`PortalActivity`). Files of the person's storage are already in the shared home; other
     documents (Drive, another app) are copied into `.cache/pc-wayland/open` first (`FileBridge`). A folder and a

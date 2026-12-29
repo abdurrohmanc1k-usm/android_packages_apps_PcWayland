@@ -158,6 +158,7 @@ int onSaveFiles(sd_bus_message* m, void* userdata, sd_bus_error*) {
     uint64_t id = portal.nextId();
     JsonObject line;
     line.text("type", "portal.save_files").number("id", int64_t(id)).text("home", home()).text("title", call.title);
+    line.text("parent_window", call.parent);
     line.raw("names", writeStringList(names));
     return portal.ask(m, call.handle, id, line, writeUris);
 }

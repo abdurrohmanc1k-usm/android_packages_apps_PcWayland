@@ -36,7 +36,7 @@ int onSetWallpaperUri(sd_bus_message* m, void* userdata, sd_bus_error*) {
     uint64_t id = portal.nextId();
     JsonObject line;
     line.text("type", "portal.wallpaper").number("id", int64_t(id)).text("app_id", appId).text("set_on", setOn);
-    line.number("fd", 0).number("fds", 1);
+    line.text("parent_window", parent).number("fd", 0).number("fds", 1);
     int sent = portal.askThen(m, handle, id, line,
                               [](sd_bus_message* call, uint32_t response, const Fields&) {
                                   sd_bus_reply_method_return(call, "u", response);

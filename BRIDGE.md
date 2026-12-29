@@ -164,9 +164,10 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | `portal.remote_key` | the `id` of the start, `keycode` (evdev) or `keysym` (X), `pressed` | the key in the compositor's seat, for the focused Linux window when it is of the peer's container | no answer |
 | `portal.remote_stop` | the `id` of the start | releases its keys, removes its notification | no answer |
 
-Every request that shows something (`open_file`, `save_file`, `print`, `access`, `screencast_start`, `shortcuts_bind`,
-`remote_start`) also carries `parent_window`, the portal's own string: `wayland:<handle>` is a window exported with
-xdg-foreign, and Android starts `PortalActivity` over that window's task; `x11:<xid>`, empty or unknown opens it alone.
+Every request that shows something (`open_file`, `save_file`, `save_files`, `print`, `access`, `screencast_start`,
+`shortcuts_bind`, `remote_start`, `choose_app`, `account`, `wallpaper`) also carries `parent_window`, the portal's own
+string: `wayland:<handle>` is a window exported with xdg-foreign, and Android starts `PortalActivity` over that
+window's task; `x11:<xid>`, empty or unknown opens it alone.
 
 `home` is the caller's `$HOME`, `/home/<user>`; anything else is refused. A connection holds 4 remote sessions at most;
 a bind request names 32 shortcuts at most. pc-portal sends `shortcuts_active` again after every hello; everything held,

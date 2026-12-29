@@ -16,8 +16,12 @@ object Fifos {
         return Os.open(path, OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0)
     }
 
+    /**
+     * Makes the FIFO at [path] (again, when something else is there) with [mode], without opening it: a container
+     * may open it as soon as it is told the name. Throws ErrnoException.
+     */
     // Android services run with umask 077: the mode is set again after mkfifo.
-    private fun make(path: String, mode: Int) {
+    fun make(path: String, mode: Int) {
         val stat = runCatching { Os.lstat(path) }.getOrNull()
         if (stat != null && !OsConstants.S_ISFIFO(stat.st_mode)) Os.remove(path)
         if (stat == null || !OsConstants.S_ISFIFO(stat.st_mode)) Os.mkfifo(path, mode)

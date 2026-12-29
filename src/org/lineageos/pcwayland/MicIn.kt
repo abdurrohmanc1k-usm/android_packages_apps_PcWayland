@@ -1,7 +1,9 @@
 package org.lineageos.pcwayland
 
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
@@ -9,19 +11,41 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import org.lineageos.pcwayland.core.AudioFormats
+import org.lineageos.pcwayland.core.MicChoice
 import org.lineageos.pcwayland.core.MicInFormat
+import org.lineageos.pcwayland.core.MicPipe
+import org.lineageos.pcwayland.core.PcmFormat
 import java.io.FileDescriptor
 
 /**
- * One container's microphone: records with AudioRecord into the FIFO at [path] (`<container>.in`, which
- * PipeWire's `android-mic` source reads) only while that source reads, so Android shows its microphone
- * indicator only while a Linux app captures. Idle, a few ms of silence wait in the FIFO; when the source
- * takes them, recording starts. When the FIFO stays full ([MicInFormat.READER_GONE_MS]), it stops.
+ * One microphone pipe of [container]: records with AudioRecord into the FIFO at [path] (`<container>.in`, which
+ * PipeWire's `android-mic` source reads, or `<container>.in.<id>` of one Android input, [device]) only while that
+ * source reads, so Android shows its microphone indicator only while a Linux app captures. Idle, a few ms of
+ * silence wait in the FIFO; when the source takes them, the container's microphone choice decides ([MicAccess]):
+ * allow records, deny feeds silence, ask feeds silence while the person has not answered. When the FIFO stays
+ * full ([MicInFormat.READER_GONE_MS]), it stops.
  */
-class MicIn(private val context: Context, private val path: String) {
+class MicIn(
+    private val context: Context,
+    private val path: String,
+    private val container: String,
+    format: PcmFormat = AudioFormats.MICROPHONE,
+    private val device: AudioDeviceInfo? = null,
+) {
+    private val pipe = MicPipe(format)
+    private val access get() = (context.applicationContext as WaylandApp).micAccess
+
     @Volatile
     private var isRunning = false
     private var thread: Thread? = null
+
+    // What feeds the source, by the container's choice; each returns true while the source still reads.
+    private val feeders: Map<MicChoice.Decision, (FileDescriptor) -> Boolean> = mapOf(
+        MicChoice.Decision.RECORD to ::record,
+        MicChoice.Decision.ASK to { fd -> pump(fd, ::readSilence, ASK_RECHECK_MS) },
+        MicChoice.Decision.SILENCE to { fd -> pump(fd, ::readSilence) },
+    )
 
     @Synchronized
     fun start() {
@@ -51,48 +75,77 @@ class MicIn(private val context: Context, private val path: String) {
 
     private fun serve(fd: FileDescriptor) {
         while (isRunning) {
-            if (waitForReader(fd)) record(fd)
+            if (!waitForReader(fd)) continue
+            while (isRunning && feeders.getValue(access.decide(container))(fd)) Unit
         }
     }
 
     // True once the source took the probe; false when stopped first.
     private fun waitForReader(fd: FileDescriptor): Boolean {
         drain(fd)
-        write(fd, ByteArray(MicInFormat.PROBE_BYTES), MicInFormat.PROBE_BYTES)
+        write(fd, ByteArray(pipe.probeBytes), pipe.probeBytes)
         while (isRunning) {
             Thread.sleep(MicInFormat.IDLE_POLL_MS)
-            if (MicInFormat.isReading(queued(fd))) return true
+            if (pipe.isReading(queued(fd))) return true
         }
         return false
     }
 
-    private fun record(fd: FileDescriptor) {
+    private fun record(fd: FileDescriptor): Boolean {
         val recorder = runCatching(::buildRecord).onFailure { Log.w(TAG, "mic-in: ${it.message}") }.getOrNull()
-        if (recorder == null) return Thread.sleep(RETRY_MS)
+        if (recorder == null) {
+            Thread.sleep(RETRY_MS)
+            return false
+        }
+        val releaseCallLink = holdCallLink()
         try {
             recorder.startRecording()
-            pump(fd, recorder)
+            return pump(fd, { chunk -> recorder.read(chunk, 0, chunk.size) })
         } finally {
             runCatching { recorder.stop() }
             recorder.release()
+            releaseCallLink()
         }
     }
 
-    // Returns when the source stopped reading, AudioRecord failed, or on stop.
-    private fun pump(fd: FileDescriptor, recorder: AudioRecord) {
-        val chunk = ByteArray(MicInFormat.CHUNK_BYTES)
+    // Silence at the pace of a recording: the Linux app keeps getting samples, all zero.
+    private fun readSilence(chunk: ByteArray): Int {
+        Thread.sleep(CHUNK_MS)
+        chunk.fill(0)
+        return chunk.size
+    }
+
+    /**
+     * Writes what [read] gives while the source reads. False when the source stopped reading, reading failed, or on
+     * stop; true when [forMs] passed with the source still reading (the choice is then read again).
+     */
+    private fun pump(fd: FileDescriptor, read: (ByteArray) -> Int, forMs: Long = Long.MAX_VALUE): Boolean {
+        val chunk = ByteArray(pipe.chunkBytes)
+        val startMs = SystemClock.elapsedRealtime()
         var fullSinceMs = 0L
         while (isRunning) {
-            val count = recorder.read(chunk, 0, chunk.size)
+            val count = read(chunk)
             if (count < 0) {
                 Log.w(TAG, "mic-in: AudioRecord.read $count")
-                return
+                return false
             }
             val now = SystemClock.elapsedRealtime()
-            fullSinceMs = (fullSinceMs.takeIf { it > 0 } ?: now).takeIf { MicInFormat.isFull(queued(fd)) } ?: 0L
+            fullSinceMs = (fullSinceMs.takeIf { it > 0 } ?: now).takeIf { pipe.isFull(queued(fd)) } ?: 0L
             if (fullSinceMs == 0L) write(fd, chunk, count)
-            if (fullSinceMs > 0 && now - fullSinceMs >= MicInFormat.READER_GONE_MS) return
+            if (fullSinceMs > 0 && now - fullSinceMs >= MicInFormat.READER_GONE_MS) return false
+            if (now - startMs >= forMs) return true
         }
+        return false
+    }
+
+    // A Bluetooth microphone carries sound only while the call link is up: it is asked for while this records, and
+    // given back after. Returns what gives it back (nothing to do for other microphones).
+    private fun holdCallLink(): () -> Unit {
+        val input = device?.takeIf { it.type in CALL_LINK_TYPES } ?: return {}
+        val manager = context.getSystemService(AudioManager::class.java)
+        val output = manager.availableCommunicationDevices.firstOrNull { it.type == input.type && it.address == input.address }
+        if (output == null || !manager.setCommunicationDevice(output)) return {}
+        return { manager.clearCommunicationDevice() }
     }
 
     private fun queued(fd: FileDescriptor) = Os.ioctlInt(fd, OsConstants.FIONREAD)
@@ -104,7 +157,7 @@ class MicIn(private val context: Context, private val path: String) {
 
     // What the source left (stale sound, or the probe) goes, so it never hears an old recording.
     private fun drain(fd: FileDescriptor) {
-        val buffer = ByteArray(MicInFormat.PIPE_BYTES)
+        val buffer = ByteArray(pipe.pipeBytes)
         while (queued(fd) > 0 && runCatching { Os.read(fd, buffer, 0, buffer.size) }.getOrDefault(0) > 0) Unit
     }
 
@@ -117,40 +170,58 @@ class MicIn(private val context: Context, private val path: String) {
 
     // The smallest pipe keeps the delay short; non-blocking, so a read racing the source never waits.
     private fun prepare(fd: FileDescriptor) {
-        runCatching { Os.fcntlInt(fd, F_SETPIPE_SZ, MicInFormat.PIPE_BYTES) }
+        runCatching { Os.fcntlInt(fd, F_SETPIPE_SZ, pipe.pipeBytes) }
             .onFailure { Log.w(TAG, "mic-in: pipe size: ${it.message}") }
         Os.fcntlInt(fd, OsConstants.F_SETFL, Os.fcntlInt(fd, OsConstants.F_GETFL, 0) or OsConstants.O_NONBLOCK)
     }
 
     private fun buildRecord(): AudioRecord {
-        val channels = AudioFormat.CHANNEL_IN_MONO
+        val format = pipe.format
+        val channels = CHANNEL_MASKS[format.channels] ?: AudioFormat.CHANNEL_IN_MONO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
-        val minBuffer = AudioRecord.getMinBufferSize(MicInFormat.SAMPLE_RATE, channels, encoding)
+        val minBuffer = AudioRecord.getMinBufferSize(format.rate, channels, encoding)
         val record = AudioRecord.Builder()
             .setContext(context)
-            .setAudioSource(MediaRecorder.AudioSource.MIC)
+            .setAudioSource(SOURCES[device?.type ?: AudioDeviceInfo.TYPE_UNKNOWN] ?: MediaRecorder.AudioSource.MIC)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(encoding)
-                    .setSampleRate(MicInFormat.SAMPLE_RATE)
+                    .setSampleRate(format.rate)
                     .setChannelMask(channels)
                     .build(),
             )
-            .setBufferSizeInBytes(maxOf(minBuffer, MicInFormat.CHUNK_BYTES * 4))
+            .setBufferSizeInBytes(maxOf(minBuffer, pipe.chunkBytes * 4))
             .build()
-        if (record.state == AudioRecord.STATE_INITIALIZED) return record
-        record.release()
-        throw IllegalStateException("AudioRecord not initialized")
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            throw IllegalStateException("AudioRecord not initialized")
+        }
+        record.setPreferredDevice(device)
+        return record
     }
 
     companion object {
         private const val TAG = "PcWayland"
         private const val RETRY_MS = 5_000L
+        private const val CHUNK_MS = 10L
+
+        /** While the person has not answered the question, how often the choice is read again. */
+        private const val ASK_RECHECK_MS = 1_000L
 
         /** rw for everyone: container users are mapped uids, not Android's. */
         private const val FIFO_MODE = 0b110_110_110
 
         /** Linux's fcntl command (fcntl.h); OsConstants does not have it. */
         private const val F_SETPIPE_SZ = 1031
+
+        private val CALL_LINK_TYPES = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+        // A call link's microphone records with the source calls use; every other one with MIC.
+        private val SOURCES: Map<Int, Int> = CALL_LINK_TYPES.associateWith { MediaRecorder.AudioSource.VOICE_COMMUNICATION }
+
+        private val CHANNEL_MASKS: Map<Int, Int> = mapOf(
+            1 to AudioFormat.CHANNEL_IN_MONO,
+            2 to AudioFormat.CHANNEL_IN_STEREO,
+        )
     }
 }

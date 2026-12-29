@@ -24,6 +24,8 @@ constexpr int kBusWaitSeconds = 60;
 // pc-containerd hands its end to Diagnostics with the container's other logs (base_logs, PROTOCOL.md).
 constexpr char kLogPath[] = "/var/tmp/pc-portal.log";
 constexpr off_t kLogMaxBytes = 64 * 1024;
+// The session's Android sound devices and per-app players (x11/pc-audio, behind the bundle's launcher).
+constexpr char kAudio[] = "/run/pc-x11/bin/pc-audio";
 
 // pc-containerd starts the session's pieces with stderr on /dev/null: pc-portal's messages, and those of the
 // ScreenCast producers it starts (they share its stderr), go to kLogPath instead. Left alone in a terminal.
@@ -49,6 +51,16 @@ sd_bus* openBus() {
         sleep(1);
     }
     return nullptr;
+}
+
+// Started once with the portal, sharing its log: pc-audio keeps itself connected to PipeWire and Android, and its
+// lock keeps it to one per container. Reaped by the kernel, as the ScreenCast producers.
+void startAudio() {
+    pid_t pid = fork();
+    if (pid != 0) return;
+    signal(SIGCHLD, SIG_DFL);
+    execl(kAudio, kAudio, static_cast<char*>(nullptr));
+    _exit(127);
 }
 
 int sooner(int a, int b) { return a < 0 ? b : b < 0 || a < b ? a : b; }
@@ -81,6 +93,7 @@ int main() {
         std::fprintf(stderr, "pc-portal: cannot serve %s (%s)\n", kBusName, std::strerror(-r));
         return 1;
     }
+    startAudio();
     for (;;) {
         for (int processed = 1; processed > 0;) {
             processed = sd_bus_process(bus, nullptr);

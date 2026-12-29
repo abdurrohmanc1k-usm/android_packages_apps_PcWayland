@@ -10,7 +10,8 @@ import java.io.File
  * The containers' sound pipes in [dir] (/data/misc/pc-wayland/<user>/audio): pc-containerd makes a
  * `<container>.out` and a `<container>.in` for each container before its PipeWire starts. Each `.out` gets
  * its own [AudioOut], so each container plays on its own AudioTrack and Android mixes them; each `.in` gets
- * a [MicIn]. The folder is watched with inotify for names that come and go (pc-containerd makes it at the
+ * a [MicIn]. The pipes of each Android device and Linux app (`<container>.out.<id>`, `.in.<id>`, `.app.<n>`) are
+ * [LinuxAudio]'s, not these. The folder is watched with inotify for names that come and go (pc-containerd makes it at the
  * first container's start, so its parent is watched for it too): a pipe that goes away (the container was
  * deleted or renamed) stops. Nothing runs while no pipe changes, so a sleeping PC is not woken to look.
  */
@@ -21,7 +22,7 @@ class AudioHub(private val context: Context, private val dir: String) {
 
     private val starters: Map<String, (String) -> () -> Unit> = mapOf(
         AudioOutFormat.OUT_SUFFIX to { path -> AudioOut(path).also { it.start() }::stop },
-        MicInFormat.IN_SUFFIX to { path -> MicIn(context, path).also { it.start() }::stop },
+        MicInFormat.IN_SUFFIX to { path -> MicIn(context, path, containerOf(path, MicInFormat.IN_SUFFIX)).also { it.start() }::stop },
     )
 
     @Synchronized
@@ -64,6 +65,8 @@ class AudioHub(private val context: Context, private val dir: String) {
     }
 
     private fun isPipeName(name: String) = starters.keys.any(name::endsWith)
+
+    private fun containerOf(path: String, suffix: String) = File(path).name.removeSuffix(suffix)
 
     private fun starterOf(path: String) = starters.entries.first { path.endsWith(it.key) }.value
 

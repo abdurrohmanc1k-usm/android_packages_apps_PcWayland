@@ -59,6 +59,16 @@ build_tray() {
 	# Ends the X11 app of a hung window (PcWayland's "Close app"): its pid is _NET_WM_PID.
 	make -C /src/pc-x11-kill OUT=/build/pc-x11-kill
 	install -D -m 755 /build/pc-x11-kill/pc-x11-kill "$OUT/bin/pc-x11-kill"
+	# CUPS's "android" backend (prints with Android's dialog): in bin/ for the library and patchelf steps, then
+	# moved to lib/cups/backend/android, where pc-containerd's session looks for it (move_cups_backend).
+	make -C /src/pc-cups-backend OUT=/build/pc-cups-backend
+	install -D -m 755 /build/pc-cups-backend/pc-cups-backend "$OUT/bin/pc-cups-backend"
+}
+
+# After patchelf: the backend keeps the bundle's ld.so and libraries when the session copies it into the container.
+move_cups_backend() {
+	install -D -m 755 "$OUT/bin/pc-cups-backend" "$OUT/lib/cups/backend/android"
+	rm "$OUT/bin/pc-cups-backend"
 }
 
 # The ScreenCast portal's producer (x11/pc-screencast; pc-portal starts it). Its launcher points the bundle's
@@ -165,6 +175,7 @@ stage 8 strip
 strip --strip-unneeded "$OUT"/bin/* 2>/dev/null || true
 stage 9 patchelf
 point_at_the_bundle
+move_cups_backend
 stage 10 data-and-pins
 # Scripts after the ELF steps: patchelf refuses them. xdg-open sends links and files to Android.
 install -m 755 /src/xdg-open "$OUT/bin/xdg-open"

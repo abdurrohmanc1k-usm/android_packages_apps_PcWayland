@@ -124,7 +124,9 @@ action, and closes the notification (`NotificationClosed`, reason 2) unless it i
 `x11/pc-portal`, the session bus's xdg-desktop-portal backend (`org.freedesktop.impl.portal.desktop.capivaos`),
 asks Android for what needs it (`src/LinuxPortal.kt`, `core/Portal.kt`). Requests carry an `id`, pc-portal's,
 unique on the connection; Android answers each request that waits for one with `portal.response` and the same
-`id`. pc-portal fails (response 2) every request of a connection that ended.
+`id`. pc-portal fails (response 2) every request of a connection that ended. CUPS's `android` backend
+(`x11/pc-cups-backend`) is a second client of this service: one connection per print job, with only `portal.print`
+(id 1), held until Android answers it, since Android drops a request whose connection ends.
 
 ### Android to client: `portal.settings`
 

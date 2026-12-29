@@ -175,6 +175,7 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
             }
         }
         sendContainer(window, appId)
+        if (parent == 0) LaunchNotice.onWindowMapped(context, appId)
         open(window, record)
     }
 
@@ -182,8 +183,11 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
 
     override fun onWindowChanged(window: Int, title: String, appId: String) {
         val record = records[window] ?: return
+        val hasNewAppId = record.appId != appId
         record.title = title
         record.appId = appId
+        // The app_id may come after the map: the app's launch is done then.
+        if (hasNewAppId && record.parent == 0) LaunchNotice.onWindowMapped(context, appId)
         sendContainer(window, appId)
         record.activity?.updateTaskDescription()
     }

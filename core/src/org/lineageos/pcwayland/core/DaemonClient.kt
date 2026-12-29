@@ -36,7 +36,8 @@ data class LinuxAppAction(val id: String, val name: String, val argv: List<Strin
  * A desktop entry of a container, as `apps` lists it (version 2, PROTOCOL.md). [execArgs] is Exec with its
  * field codes, empty from a daemon that only answers version 1; [isHidden] is NoDisplay=true (opens files,
  * no launcher entry); [workDir] is Path=; [file] the desktop file inside the container; [source] "user",
- * "system", "flatpak" or "flatpak-user"; [user] the container's account, filled from `list`.
+ * "system", "flatpak" or "flatpak-user"; [user] the container's account, filled from `list`; [isMultiWindow] the
+ * desktop file says `SingleMainWindow=false` (`multi_window`): a second click may open a second copy.
  */
 /** The active VPN's netd network id (0 when there is none) and its name servers, as pc-containerd's `start` takes them. */
 data class VpnNetwork(val netId: Int, val dns: List<String>) {
@@ -66,6 +67,7 @@ data class LinuxApp(
     val flatpak: String? = null,
     val user: String = "",
     val isOwnHome: Boolean = false,
+    val isMultiWindow: Boolean = false,
 ) {
     /** Installed with Flatpak (its desktop file comes from Flatpak's exports), not as a package of the distro. */
     val isFlatpak: Boolean get() = source.startsWith("flatpak") || flatpak != null
@@ -185,6 +187,7 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
             file = this["file"] as? String ?: "",
             source = this["source"] as? String ?: "system",
             flatpak = (this["flatpak"] as? String)?.ifEmpty { null },
+            isMultiWindow = this["multi_window"] == true,
         )
     }
 

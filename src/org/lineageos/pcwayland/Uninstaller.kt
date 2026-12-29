@@ -61,15 +61,23 @@ object Uninstaller {
         if (isRemoved) ShortcutSync(context).run()
     }
 
-    /** Runs [argv] in the app's container with a pty; the whole output, or null when it could not run. */
     private fun runForOutput(
         entry: AppShortcut,
         argv: List<String>,
         user: String?,
         env: Map<String, String>,
         onOutput: (String) -> Unit,
+    ): String? = runInContainer(entry.app.container, argv, user, env, onOutput)
+
+    /** Runs [argv] in [container] with a pty; the whole output, or null when it could not run. */
+    fun runInContainer(
+        container: String,
+        argv: List<String>,
+        user: String?,
+        env: Map<String, String>,
+        onOutput: (String) -> Unit,
     ): String? {
-        val started = DaemonConnection.withClient { it.execPty(entry.app.container, argv, user, env) }
+        val started = DaemonConnection.withClient { it.execPty(container, argv, user, env) }
         val pty = (started as? DaemonResult.Ok)?.value?.pty ?: return null
         return readAll(pty, onOutput)
     }

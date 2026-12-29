@@ -29,6 +29,7 @@ class IdleInhibit;
 class ToplevelIcons;
 class ShortcutsInhibit;
 class Tray;
+class DataControl;
 class Selection;
 class PrimarySelection;
 class Dnd;
@@ -65,6 +66,7 @@ public:
     ShortcutsInhibit& shortcutsInhibit() const { return *shortcutsInhibit_; }
     Selection& selection() const { return *selection_; }
     PrimarySelection& primarySelection() const { return *primarySelection_; }
+    DataControl& dataControl() const { return *dataControl_; }
     Dnd& dnd() const { return *dnd_; }
     Foreign& foreign() const { return *foreign_; }
 
@@ -165,6 +167,7 @@ private:
     std::unique_ptr<Tray> tray_;
     std::unique_ptr<Selection> selection_;
     std::unique_ptr<PrimarySelection> primarySelection_;
+    std::unique_ptr<DataControl> dataControl_;
     std::unique_ptr<Dnd> dnd_;
     std::unique_ptr<Foreign> foreign_;
     std::map<WindowId, Window*> windows_;

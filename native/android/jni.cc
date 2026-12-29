@@ -601,7 +601,7 @@ void nativeTrayAction(JNIEnv*, jclass, jint item, jint action, jint argument) {
 
 // Android's primary clip changed: kind is a ClipKind (NativeCompositor.ClipKind).
 void nativeSetClip(JNIEnv* env, jclass, jint kind, jbyteArray data) {
-    if (kind < 0 || kind > int(ClipKind::Files)) return;
+    if (kind < 0 || kind > int(ClipKind::ImageGif)) return;
     jsize length = env->GetArrayLength(data);
     std::vector<uint8_t> bytes(static_cast<size_t>(length));
     env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));

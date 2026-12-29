@@ -11,9 +11,12 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.PersistableBundle
 import android.provider.DocumentsContract
+import android.text.Html
 import android.util.Log
 import org.lineageos.pcwayland.NativeCompositor.ClipKind
+import org.lineageos.pcwayland.core.ClipHtml
 import org.lineageos.pcwayland.core.FileUris
+import org.lineageos.pcwayland.core.ImageTypes
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -50,14 +53,22 @@ class ClipboardSync(private val context: Context, private val homeOf: () -> Stri
         lastTimestamp = timestamp
         if (description.extras?.getBoolean(FROM_LINUX) == true) return
         val item = clip.itemCount.takeIf { it > 0 }?.let { clip.getItemAt(0) } ?: return
-        item.text?.let { return NativeCompositor.setClip(ClipKind.Text, it.toString().toByteArray()) }
+        item.text?.let { return sendText(it.toString(), item.htmlText) }
         val uri = item.uri ?: return
         val isImage = description.hasMimeType(IMAGE_MIMES) && !isFileList(clip)
         val handlers = mapOf<Boolean, () -> Unit>(
-            true to { workerHandler.post { readImage(uri)?.let { NativeCompositor.setClip(ClipKind.Image, it) } } },
+            true to { workerHandler.post { readImage(uri)?.let { NativeCompositor.setClip(it.kind, it.bytes) } } },
             false to { workerHandler.post { sendFiles(clip, homeOf()) } },
         )
         handlers.getValue(isImage)()
+    }
+
+    // Rich text goes with its plain text; one too big for the clip falls back to the plain text alone.
+    private fun sendText(text: String, html: String?) {
+        val packed = html?.let { ClipHtml.pack(text, it) }
+        val isRich = packed != null && packed.size <= MAX_HTML_BYTES
+        val clips = mapOf(true to { NativeCompositor.setClip(ClipKind.Html, packed!!) }, false to { NativeCompositor.setClip(ClipKind.Text, text.toByteArray()) })
+        clips.getValue(isRich)()
     }
 
     // Copied in a file manager: several items, or one of the storage or a file. A picture copied from an app
@@ -77,12 +88,14 @@ class ClipboardSync(private val context: Context, private val homeOf: () -> Stri
         NativeCompositor.setClip(ClipKind.Files, FileUris.uriListOf(paths).toByteArray())
     }
 
-    private fun readImage(uri: Uri): ByteArray? = runCatching {
+    private class Picture(val kind: ClipKind, val bytes: ByteArray)
+
+    // PNG, JPEG, WebP and GIF travel as they are; any other type is decoded and sent as PNG.
+    private fun readImage(uri: Uri): Picture? = runCatching {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_IMAGE_BYTES + 1) }
         when {
             bytes == null || bytes.size > MAX_IMAGE_BYTES -> null
-            bytes.startsWith(PNG_MAGIC) -> bytes
-            else -> toPng(bytes)
+            else -> ImageTypes.of(bytes)?.let { Picture(KIND_OF_IMAGE.getValue(it), bytes) } ?: toPng(bytes)?.let { Picture(ClipKind.Image, it) }
         }
     }.onFailure { Log.w(TAG, "clipboard: cannot read $uri", it) }.getOrNull()
 
@@ -95,7 +108,8 @@ class ClipboardSync(private val context: Context, private val homeOf: () -> Stri
     }
 
     override fun onClipboard(kind: ClipKind, data: ByteArray) {
-        val builders = mapOf(ClipKind.Text to ::textClip, ClipKind.Image to ::imageClip, ClipKind.Files to ::filesClip)
+        val images = KIND_OF_IMAGE.map { (type, imageKind) -> imageKind to { bytes: ByteArray -> imageClip(type, bytes) } }
+        val builders = mapOf(ClipKind.Text to ::textClip, ClipKind.Html to ::htmlClip, ClipKind.Files to ::filesClip) + images
         // The files are looked up in Android's storage provider: off the main thread.
         workerHandler.post {
             val clip = builders.getValue(kind)(data) ?: return@post
@@ -106,10 +120,17 @@ class ClipboardSync(private val context: Context, private val homeOf: () -> Stri
 
     private fun textClip(data: ByteArray) = ClipData.newPlainText(LABEL, data.decodeToString())
 
+    // Rich text: the HTML with its plain text, or the HTML alone when the Linux app offered no plain text.
+    private fun htmlClip(data: ByteArray): ClipData? {
+        val parts = ClipHtml.unpack(data) ?: return null
+        val plain = parts.plain.ifEmpty { Html.fromHtml(parts.html, Html.FROM_HTML_MODE_COMPACT).toString().trim() }
+        return ClipData.newHtmlText(LABEL, plain, parts.html)
+    }
+
     // The picture goes to a file that ClipProvider serves; the clipboard grants its reader the URI.
-    private fun imageClip(data: ByteArray): ClipData? {
+    private fun imageClip(type: ImageTypes, data: ByteArray): ClipData? {
         val dir = File(context.cacheDir, ClipProvider.DIR).apply { mkdirs() }
-        val file = File(dir, "clip-${System.nanoTime()}.png")
+        val file = File(dir, "clip-${System.nanoTime()}.${type.extension}")
         return runCatching {
             file.writeBytes(data)
             dir.listFiles()?.filter { it != file }?.forEach { it.delete() }
@@ -139,16 +160,16 @@ class ClipboardSync(private val context: Context, private val homeOf: () -> Stri
         return FileShare(OpenProvider.share(document, inside.substringAfterLast('/'), type), type)
     }
 
-    private fun ByteArray.startsWith(prefix: ByteArray) = size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
-
     companion object {
         private const val TAG = "PcWayland"
         private const val LABEL = "Linux app"
         private const val FROM_LINUX = "org.lineageos.pcwayland.FROM_LINUX"
         private const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
+        // The native side drops a larger HTML clip (maxClipBytes of ClipKind::Html).
+        private const val MAX_HTML_BYTES = 512 * 1024
         private const val IMAGE_MIMES = "image/*"
         private const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
         private val FILE_AUTHORITIES = setOf(STORAGE_AUTHORITY, "com.android.providers.downloads.documents", "com.android.providers.media.documents")
-        private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
+        private val KIND_OF_IMAGE = mapOf(ImageTypes.Jpeg to ClipKind.ImageJpeg, ImageTypes.Webp to ClipKind.ImageWebp, ImageTypes.Gif to ClipKind.ImageGif, ImageTypes.Png to ClipKind.Image)
     }
 }

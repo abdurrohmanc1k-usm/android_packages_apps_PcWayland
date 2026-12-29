@@ -12,6 +12,7 @@
 #include "wl/toplevel_icon.h"
 #include "wl/dialog.h"
 #include "wl/foreign.h"
+#include "wl/data_control.h"
 #include "wl/dmabuf.h"
 #include "wl/dnd.h"
 #include "wl/outputs.h"
@@ -99,6 +100,7 @@ Server::Server(Scene& scene, ServerConfig config)
     primarySelection_ = std::make_unique<PrimarySelection>(*this);
     dnd_ = std::make_unique<Dnd>(*this);
     selection_ = std::make_unique<Selection>(*this);
+    dataControl_ = std::make_unique<DataControl>(*this);
     throttleTimer_ = wl_event_loop_add_timer(loop_, &Server::onThrottleTimer, this);
     wl_event_source_timer_update(throttleTimer_, kThrottleMs);
 }
@@ -107,6 +109,7 @@ Server::~Server() {
     wl_display_destroy_clients(display_);
     if (throttleTimer_) wl_event_source_remove(throttleTimer_);
     frames_.clear();
+    dataControl_.reset();
     selection_.reset();
     foreign_.reset();
     dnd_.reset();

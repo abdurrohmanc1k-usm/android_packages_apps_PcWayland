@@ -491,17 +491,16 @@ for the newest 64 and work once (`native/core/activation_tokens.cc`).
 Its clipboard (`CLIPBOARD`) goes through `wl_data_device_manager` (see "Clipboard"), so copy and paste work
 between X11 apps, Wayland apps and Android.
 
-Optional protocols it can use that are not offered: `zwp_primary_selection_device_manager_v1` (the
-middle-click selection stays inside each app), `zxdg_exporter_v2` (xdg-foreign: windows of
+Optional protocols it can use that are not offered: `zxdg_exporter_v2` (xdg-foreign: windows of
 one app across clients) and `wp_linux_drm_syncobj_manager_v1`
 (explicit sync), and `wl_drm` (Mesa's old buffer protocol; Xwayland's glamor is expected to take the
 GPU from linux-dmabuf's feedback instead, and falls back to drawing in software when it cannot).
 
 ### Clipboard
 
-Copy in an Android app, paste in a Linux app (Wayland or X11), and the other way round. Text and pictures
-(PNG) travel, and so do files (see "Files on the clipboard"); anything else a Linux app offers (HTML) stays
-between Linux apps.
+Copy in an Android app, paste in a Linux app (Wayland or X11), and the other way round. Text, rich text (HTML)
+and pictures (PNG, JPEG, WebP, GIF) travel, and so do files (see "Files on the clipboard"); anything else a Linux
+app offers stays between Linux apps. `wl-copy`, `wl-paste`, CopyQ and cliphist work too (see "Data control").
 
 ```
 Android ClipboardManager ◄─► ClipboardSync ◄─JNI─► Selection (native/wl/selection.cc) ◄─► wl_data_device
@@ -510,17 +509,20 @@ Android ClipboardManager ◄─► ClipboardSync ◄─JNI─► Selection (nati
 ```
 
 - **Android to Linux.** `ClipboardSync` listens for primary clip changes, and also reads the clip each time a
-  Linux window gets focus. Text goes as UTF-8, a picture as PNG (other image types are decoded and
-  re-encoded). `Selection::setAndroidClip` replaces the selection (a Linux app that held it gets
+  Linux window gets focus. Text goes as UTF-8, rich text as HTML with its plain text (`ClipData` `htmlText`), a
+  picture as it is when it is PNG, JPEG, WebP or GIF (any other type is decoded and re-encoded as PNG). `Selection::setAndroidClip` replaces the selection (a Linux app that held it gets
   `cancelled`) and the keyboard-focused client's `wl_data_device` gets a `wl_data_offer` with
-  `text/plain;charset=utf-8`, `text/plain`, `UTF8_STRING`, `TEXT`, `STRING` (or `image/png`). Other clients get
+  `text/plain;charset=utf-8`, `text/plain`, `UTF8_STRING`, `TEXT`, `STRING` (plus `text/html` for rich text), or
+  the picture's own type (`image/png`, `image/jpeg`, `image/webp`, `image/gif`). Other clients get
   it when they get focus, as the protocol wants. `wl_data_offer.receive` writes the bytes into the app's pipe
   without blocking the compositor.
 - **Linux to Android.** When an app sets the selection, the compositor reads the best format it offers
-  (text before picture) through a pipe on the event loop, at most 256 KiB of text (Android's binder carries
-  the clip) or 16 MiB of picture, and gives up after 5 seconds. `ClipboardSync` sets it as the primary clip;
-  a picture is saved in the cache and served by `ClipProvider` (a content URI the clipboard grants to the app
-  that pastes). When the app that copied exits, its last content stays selected for the others.
+  (text before picture, and `text/html` before its plain text) through a pipe on the event loop, at most 256 KiB
+  of text or HTML (Android's binder carries the clip) or 16 MiB of picture, and gives up after 5 seconds. A
+  copy that offers HTML and plain text is read twice, so the Android clip has both. A picture that comes with
+  HTML only to show it (a browser's "copy image") stays a picture. `ClipboardSync` sets it as the primary clip;
+  a picture is saved in the cache with its own extension and served by `ClipProvider` (a content URI the
+  clipboard grants to the app that pastes). When the app that copied exits, its last content stays selected for the others.
 - **No loops.** A clip set from Linux carries `FROM_LINUX` in its description and is skipped by the listener;
   the compositor also ignores a clip equal to what the selection already holds.
 - **Permissions.** `READ_CLIPBOARD_IN_BACKGROUND` (signature|role, granted to this platform-signed app)
@@ -529,7 +531,18 @@ Android ClipboardManager ◄─► ClipboardSync ◄─JNI─► Selection (nati
   Writing the clip needs nothing. The compositor runs in the Android user of the app (one process per user),
   so it shares that user's clipboard.
 - A Linux app may set the selection without having the focus (xclip run from a terminal); an app that
-  clears it clears only its own. Limits: no HTML.
+  clears it clears only its own. HTML above 512 KiB (with its plain text) is pasted as plain text.
+
+### Data control
+
+`ext_data_control_manager_v1` and `zwlr_data_control_manager_v1` (`native/wl/data_control.cc`; the wlr one is the older
+name of the same protocol, from wlr-protocols) give clipboard access to programs with no window, which cannot take
+the keyboard focus the other protocols ask for: `wl-copy` and `wl-paste` (neovim and tmux use them), CopyQ,
+cliphist, KDE Connect. Their devices see the clipboard and the primary selection whoever has the focus. What they
+set goes through `Selection` and `PrimarySelection` like any other app's, so a `wl-copy` text reaches Android's
+clipboard and the other Linux apps, an Android copy is offered to them, and the middle-click selection is shared
+both ways (the primary selection never reaches Android). One implementation serves both protocols through a
+table of the generated calls; the sources of every protocol sit behind `DataSource` (`native/wl/data_source.h`).
 
 ### Primary selection
 
@@ -890,7 +903,10 @@ and tries again every 5 s.
 | wl_seat (pointer, keyboard; touch with a touch screen) | 9 |
 | wl_output | 4 |
 | zxdg_output_manager_v1 | 3 |
-| wl_data_device_manager (clipboard; no drag and drop) | 3 |
+| wl_data_device_manager (clipboard and drag and drop) | 3 |
+| zwp_primary_selection_device_manager_v1 (middle-click paste between Linux windows) | 1 |
+| ext_data_control_manager_v1 (clipboard managers, wl-copy and wl-paste) | 1 |
+| zwlr_data_control_manager_v1 (the same, the older name) | 2 |
 | xdg_wm_base | 6 |
 | zxdg_decoration_manager_v1 (the client's mode until mapped, then fixed) | 1 |
 | zwp_linux_dmabuf_v1 (with feedback) | 4 |
@@ -913,8 +929,8 @@ and tries again every 5 s.
 | xdg_wm_dialog_v1 (`set_modal`: the parent gets no input and focusing it raises the dialog) | 1 |
 | pc_tray_manager_v1 (ours, for pc-tray) | 1 |
 
-The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for the input method and virtual keyboard, see
-`protocol/SOURCE`; `pc-tray-v1.xml` is ours); the core protocol comes from `external/wayland`.
+The XML files are in `protocol/` (wayland-protocols 1.50, wlroots 0.18.2 for the input method and virtual keyboard, wlr-protocols for
+`zwlr_data_control`, see `protocol/SOURCE`; `pc-tray-v1.xml` is ours); the core protocol comes from `external/wayland`.
 
 ## Code
 

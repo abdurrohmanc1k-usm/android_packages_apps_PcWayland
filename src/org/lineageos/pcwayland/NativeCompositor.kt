@@ -80,14 +80,14 @@ object NativeCompositor {
 
     /** What the clipboard carries; the codes are the native side's ClipKind. */
     enum class ClipKind(val code: Int) {
-        Text(0), Image(1), Files(2);
+        Text(0), Image(1), Files(2), Html(3), ImageJpeg(4), ImageWebp(5), ImageGif(6);
 
         companion object {
             fun of(code: Int) = entries.firstOrNull { it.code == code }
         }
     }
 
-    /** A Linux app copied something (text as UTF-8, or a PNG), on the main thread. */
+    /** A Linux app copied something (text as UTF-8, a picture as its own file bytes, HTML packed by ClipHtml), on the main thread. */
     fun interface ClipboardListener {
         fun onClipboard(kind: ClipKind, data: ByteArray)
     }

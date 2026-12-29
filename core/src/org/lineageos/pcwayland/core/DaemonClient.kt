@@ -207,6 +207,33 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
      */
     fun kill(pid: Int): DaemonResult<Boolean> = request(mapOf("cmd" to "kill", "pid" to pid)) { reply -> reply["x11"] == true }
 
+    /**
+     * Follows the containers' desktop files (PROTOCOL.md, `watch_apps`): [onWatching] gets the running containers named
+     * in the reply, then [onChanged] each `apps_changed` event (the container and its reason: "files", "started" or
+     * "stopped") until the daemon hangs up or the connection is closed. Blocks all that time: give it a connection of
+     * its own. The result is the failure of the request (`bad_request` from a daemon without the watch), or
+     * [UNREACHABLE] once the watch ended.
+     */
+    fun watchApps(onWatching: (List<String>) -> Unit, onChanged: (container: String, reason: String) -> Unit): DaemonResult<Unit> {
+        val watching = request(mapOf("cmd" to "watch_apps")) { reply -> (reply["containers"] as? List<*>).orEmpty().filterIsInstance<String>() }
+        val names = (watching as? DaemonResult.Ok)?.value ?: return watching as DaemonResult.Failed
+        onWatching(names)
+        return try {
+            readAppEvents(onChanged)
+        } catch (e: IOException) {
+            DaemonResult.Failed(UNREACHABLE)
+        }
+    }
+
+    private fun readAppEvents(onChanged: (container: String, reason: String) -> Unit): DaemonResult<Unit> {
+        while (true) {
+            val line = transport.readLine() ?: return DaemonResult.Failed(UNREACHABLE)
+            val event = Json.parseOrNull(line) as? Map<*, *> ?: continue
+            val name = event["name"] as? String ?: continue
+            if (event["event"] == APPS_CHANGED) onChanged(name, event["reason"] as? String ?: REASON_FILES)
+        }
+    }
+
     /** Android's settings for the containers ([AndroidSettings]); the number of running containers updated. */
     fun settings(values: AndroidSettings): DaemonResult<Int> =
         request(mapOf("cmd" to "settings") + values.toFields()) { reply -> (reply["applied"] as? Number)?.toInt() ?: 0 }
@@ -287,6 +314,13 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
 
     companion object {
         const val UNREACHABLE = "unreachable"
+
+        /** The protocol's error codes a client acts on. */
+        const val BAD_REQUEST = "bad_request"
+        const val IO = "io"
+
+        private const val APPS_CHANGED = "apps_changed"
+        private const val REASON_FILES = "files"
         const val BAD_REPLY = "bad_reply"
 
         /** The `apps` reply version asked for (PROTOCOL.md, "apps"). */

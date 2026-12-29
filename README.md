@@ -129,9 +129,43 @@ Linux screen reader (Orca) can run in a container.
    whoever maximized it; focus gives `activated`. `wm_capabilities` lists fullscreen, maximize and
    minimize.
 
-Popups (`xdg_popup`) and subsurfaces are child layers of their parent's layer in the same Activity.
-Popups are kept inside the window with the positioner's flip, slide and resize rules
-(`native/core/positioner.cc`); grabbing popups are dismissed by a click outside them.
+Subsurfaces are child layers of their parent's layer in the same Activity. Popups (`xdg_popup`: menus, combo box
+lists, tooltips) go past the window's edges, as on a Linux desktop (see "Popups outside the window"); without the
+display's popup overlay they are child layers too, kept inside the window. Either way the positioner's flip, slide and
+resize rules place them (`native/core/positioner.cc`), and grabbing popups are dismissed by a click outside them.
+
+### Popups outside the window
+
+A task crops everything under it, so a popup that stays a child of the window's layer is cut at the window's edges
+(a long context menu scrolls, a combo box list or a tooltip is cut or pushed inside). Each display therefore gets
+one *popup overlay* (`PopupOverlays.kt`), added the first time a Linux window on it reports its place:
+
+- The mechanism: an application overlay window (`TYPE_APPLICATION_OVERLAY`, through a window context of the
+  display), full screen, never focusable, with a `SurfaceView` whose layer becomes the parent of popup layers
+  (`Presenter::attachOverlay`). The system uid may add one without the person's overlay permission and without the
+  "displaying over other apps" notification (`PhoneWindowManager.checkAddPermission`, `Session`), and it is marked a
+  trusted overlay (`LayoutParams.setTrustedOverlay`, `INTERNAL_SYSTEM_WINDOW`), so the apps under it keep their
+  touches. Its layer sits above the apps and below the input method, the status bar and the taskbar. Reparenting a
+  layer to the display's root is not open to an app (only system_server holds the display areas' layers), and a
+  panel window of the Activity (`TYPE_APPLICATION_PANEL`) is cropped by the task like the Activity, so neither was
+  an option.
+- Where: `WaylandView` sends its content's place in the overlay and the display's work area around it
+  (`nativeSetPopupPlace`) when its surface comes, on layout, on configuration and display changes, and before
+  each click or hover enter (a moved task does not always lay out again). The positioner then constrains popups
+  to the work area instead of the window (`Scene::popupBounds`), in window coordinates, so they may sit past its
+  edges.
+- Showing: the root surface of each popup of the toplevel is parented to the overlay at the window's place plus its
+  own (`NodeState::isPopup`, `windowX`/`windowY`); nested popups and subsurfaces ride inside it. A new place
+  moves them with the window; a window that goes off screen takes them off screen.
+- Input: the overlay takes input only where popups are (`AttachedSurfaceControl.setTouchableRegion`, from the
+  presenter's `onPopupArea` after each frame), or over the whole display while a popup holds a grab. Each event is
+  moved into the popup's window coordinates and handed to that window's `WaylandView`, which sends it on as if it had
+  happened there: the seat finds the popup past the window's edge, and a click anywhere else during a grab dismisses
+  it (the click is not passed on, as on GNOME). The overlay never takes focus, so the window keeps the keyboard and
+  the menu's keys work. The pointer over a popup is the one its client asked for.
+- Fallback: when the overlay cannot be added (it is logged) or `debug.pcwayland.popups_inside` is `true`, nothing
+  changes: popups stay children of the window, inside it. Popups placed past the edge while an overlay goes away
+  come back inside the window, cut.
 
 ### Self-decorated windows
 
@@ -1010,13 +1044,13 @@ The XML files are in `protocol/` (wayland-protocols 1.50, wlroots 0.18.2 for the
 | `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, xdg-foreign and xdg-dialog (`foreign.cc`, `dialog.cc`), seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
 | `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
-| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastGrants`, `ScreenCastGrantsActivity`, `CastDisplays`, `CastChoices`, `CastPointer`, `ScreenCastStopReceiver`, `IconBitmaps` |
+| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `PopupOverlays`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastGrants`, `ScreenCastGrantsActivity`, `CastDisplays`, `CastChoices`, `CastPointer`, `ScreenCastStopReceiver`, `IconBitmaps` |
 | `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-mpris`, its media players for Android's media controls, `pc-cups-backend`, CUPS's `android` backend (`lib/cups/backend/android`), `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
 
 ## Tests
 
 ```sh
-make -C native test         # 132 C++ tests: core units, and the server driven by a real Wayland client
+make -C native test         # 135 C++ tests: core units, and the server driven by a real Wayland client
 make -C native memcheck     # the same under valgrind (leaks and invalid accesses fail)
 core/run_tests.sh           # 91 JUnit tests of core/ (external/kotlinc, JUnit from prebuilts)
 python3 -m unittest discover -s tests   # UI strings: both languages, placeholders, no em dash

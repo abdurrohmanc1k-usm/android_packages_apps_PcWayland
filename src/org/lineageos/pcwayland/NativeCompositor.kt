@@ -95,6 +95,17 @@ object NativeCompositor {
     @Volatile
     var clipboardListener: ClipboardListener? = null
 
+    /**
+     * Where a window's popups shown over display [displayId] are, on the main thread: [rects] in its overlay's pixels
+     * (x, y, width, height each; empty when it shows none), [hasGrab] while one of them holds a grab.
+     */
+    fun interface PopupListener {
+        fun onPopupArea(window: Int, displayId: Int, rects: IntArray, hasGrab: Boolean)
+    }
+
+    @Volatile
+    var popupListener: PopupListener? = null
+
     private val main = Handler(Looper.getMainLooper())
 
     init {
@@ -229,6 +240,11 @@ object NativeCompositor {
         main.post { clipboardListener?.onClipboard(known, data) }
     }
 
+    @JvmStatic
+    fun onPopupArea(window: Int, displayId: Int, rects: IntArray, hasGrab: Boolean) {
+        main.post { popupListener?.onPopupArea(window, displayId, rects, hasGrab) }
+    }
+
     fun setClip(kind: ClipKind, data: ByteArray) = nativeSetClip(kind.code, data)
 
     fun sendTrayAction(id: Int, action: TrayAction, argument: Int = 0) = nativeTrayAction(id, action.code, argument)
@@ -244,6 +260,18 @@ object NativeCompositor {
     @JvmStatic external fun nativeAttach(window: Int, surfaceControl: SurfaceControl, width: Int, height: Int)
     @JvmStatic external fun nativeResize(window: Int, width: Int, height: Int)
     @JvmStatic external fun nativeDetach(window: Int)
+
+    /** The popup overlay of display [displayId] (PopupOverlay): popups shown outside their window go in its layer. */
+    @JvmStatic external fun nativeAttachOverlay(displayId: Int, surfaceControl: SurfaceControl)
+    @JvmStatic external fun nativeDetachOverlay(displayId: Int)
+
+    /**
+     * Where [window]'s content is in the overlay of display [displayId] ([x], [y]), and that display's work area
+     * relative to the content, all in pixels.
+     */
+    @JvmStatic external fun nativeSetPopupPlace(
+        window: Int, displayId: Int, x: Int, y: Int, workLeft: Int, workTop: Int, workRight: Int, workBottom: Int,
+    )
     @JvmStatic external fun nativeFocus(window: Int, isFocused: Boolean)
 
     /** The system took the window's keyboard capture back: the client's shortcuts inhibitor goes inactive. */

@@ -44,7 +44,8 @@ bool gHasStylus = false;
 
 struct Callbacks {
     jmethodID mapped, changed, unmapped, request, drag, sized, cursor, lock, trayItem, trayRemoved, clipboard, textInput,
-        inputPanel, dragStart, keyMonitor, clientPid, displayRequest, idleInhibit, icon, capture, handleWindow;
+        inputPanel, dragStart, keyMonitor, clientPid, displayRequest, idleInhibit, icon, capture, handleWindow,
+        popupArea;
 } gCallbacks;
 
 JNIEnv* envForThisThread() {
@@ -284,6 +285,17 @@ public:
         clearException(env);
     }
 
+    // Four ints per rectangle: x, y, width, height.
+    void onPopupArea(WindowId window, DisplayId display, const std::vector<Rect>& rectsPx, bool hasGrab) override {
+        JNIEnv* env = envForThisThread();
+        std::vector<jint> values;
+        for (const Rect& r : rectsPx) values.insert(values.end(), {jint(r.x), jint(r.y), jint(r.w), jint(r.h)});
+        jintArray rects = intsOf(env, values);
+        env->CallStaticVoidMethod(gClass, gCallbacks.popupArea, jint(window), jint(display), rects, jboolean(hasGrab));
+        clearException(env);
+        env->DeleteLocalRef(rects);
+    }
+
     void onThreadExit() override { gVm->DetachCurrentThread(); }
 };
 
@@ -359,6 +371,23 @@ void nativeAttach(JNIEnv* env, jclass, jint window, jobject surfaceControl, jint
         presenter.attachWindow(WindowId(window), root);
         server.attachWindow(WindowId(window), width, height);
     });
+}
+
+// A display's popup overlay (PopupOverlay's SurfaceView): its layer, and its going.
+void nativeAttachOverlay(JNIEnv* env, jclass, jint display, jobject surfaceControl) {
+    ASurfaceControl* root = ASurfaceControl_fromJava(env, surfaceControl);
+    post([display, root](Server&, Presenter& presenter) { presenter.attachOverlay(DisplayId(display), root); });
+}
+
+void nativeDetachOverlay(JNIEnv*, jclass, jint display) {
+    post([=](Server&, Presenter& presenter) { presenter.detachOverlay(DisplayId(display)); });
+}
+
+// Where a window's content is in its display's overlay, and that display's work area relative to it (pixels).
+void nativeSetPopupPlace(JNIEnv*, jclass, jint window, jint display, jint x, jint y, jint workLeft, jint workTop,
+                         jint workRight, jint workBottom) {
+    Rect work{workLeft, workTop, workRight - workLeft, workBottom - workTop};
+    post([=](Server&, Presenter& presenter) { presenter.setWindowPlace(WindowId(window), DisplayId(display), x, y, work); });
 }
 
 void nativeResize(JNIEnv*, jclass, jint window, jint width, jint height) {
@@ -741,6 +770,9 @@ const JNINativeMethod kMethods[] = {
     {"nativeAttach", "(ILandroid/view/SurfaceControl;II)V", reinterpret_cast<void*>(nativeAttach)},
     {"nativeResize", "(III)V", reinterpret_cast<void*>(nativeResize)},
     {"nativeDetach", "(I)V", reinterpret_cast<void*>(nativeDetach)},
+    {"nativeAttachOverlay", "(ILandroid/view/SurfaceControl;)V", reinterpret_cast<void*>(nativeAttachOverlay)},
+    {"nativeDetachOverlay", "(I)V", reinterpret_cast<void*>(nativeDetachOverlay)},
+    {"nativeSetPopupPlace", "(IIIIIIII)V", reinterpret_cast<void*>(nativeSetPopupPlace)},
     {"nativeFocus", "(IZ)V", reinterpret_cast<void*>(nativeFocus)},
     {"nativeKeyboardCaptureEnded", "(I)V", reinterpret_cast<void*>(nativeKeyboardCaptureEnded)},
     {"nativeStates", "(IZZZ)V", reinterpret_cast<void*>(nativeStates)},
@@ -817,6 +849,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gCallbacks.keyMonitor = env->GetStaticMethodID(gClass, "onKeyMonitor", "([BZIIII)V");
     gCallbacks.inputPanel = env->GetStaticMethodID(gClass, "onInputPanel", "(IZ)V");
     gCallbacks.idleInhibit = env->GetStaticMethodID(gClass, "onWindowIdleInhibit", "(IZ)V");
+    gCallbacks.popupArea = env->GetStaticMethodID(gClass, "onPopupArea", "(II[IZ)V");
     if (env->RegisterNatives(gClass, kMethods, jint(sizeof kMethods / sizeof kMethods[0])) != 0) return JNI_ERR;
     if (!registerScreenCast(env)) ALOGW("screen cast: ScreenCastNative not registered");
     return JNI_VERSION_1_6;

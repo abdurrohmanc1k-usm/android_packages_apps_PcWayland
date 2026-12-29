@@ -783,11 +783,15 @@ void XdgPopup::onParentGone() {
     parent_ = nullptr;
 }
 
+// The window's content area, or the work area of its display when the scene can show popups outside the window
+// (Scene::popupBounds), moved into the parent's coordinates.
 Rect XdgPopup::boundsInParent() const {
     Window* window = parent_ ? parent_->windowOf() : nullptr;
-    Size size = window ? window->logicalSize() : Size{1 << 15, 1 << 15};
     int32_t x = 0, y = 0;
     offsetOfGeometry(parent_, x, y);
+    std::optional<Rect> area = window ? parent_->server().scene().popupBounds(window->id()) : std::nullopt;
+    if (area) return {area->x - x, area->y - y, area->w, area->h};
+    Size size = window ? window->logicalSize() : Size{1 << 15, 1 << 15};
     return {-x, -y, size.width, size.height};
 }
 
@@ -803,7 +807,10 @@ void XdgPopup::sendConfigureEvent() {
 
 void XdgPopup::dismiss() {
     if (resource_) xdg_popup_send_popup_done(resource_);
-    if (xdg_) xdg_->server().seat().onPopupUnmapped(*this);
+    if (!xdg_) return;
+    xdg_->server().seat().onPopupUnmapped(*this);
+    // The grab is over: the next frame says so, and a popup shown over the display stops taking clicks.
+    if (Window* window = xdg_->windowOf()) xdg_->server().schedulePresent(*window);
 }
 
 // ---- xdg-decoration ----

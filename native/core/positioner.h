@@ -1,5 +1,6 @@
-// xdg_positioner: where a popup goes relative to its parent, kept inside the window when the client
-// allows it (flip, slide, resize). Coordinates are the parent's window geometry coordinates.
+// xdg_positioner: where a popup goes relative to its parent, kept inside its bounds (the window, or the display's
+// work area when popups show outside the window) when the client allows it (flip, slide, resize). Coordinates are
+// the parent's window geometry coordinates.
 #pragma once
 
 #include <cstdint>
@@ -44,7 +45,7 @@ struct Positioner {
 };
 
 // The popup's rect in parent coordinates; `bounds` is the area it should stay in, in the same
-// coordinates (the window's content area moved by the parent's position).
+// coordinates (the window's content area, or the display's work area, moved by the parent's position).
 Rect placePopup(const Positioner& positioner, Rect bounds);
 
 }  // namespace pcwl

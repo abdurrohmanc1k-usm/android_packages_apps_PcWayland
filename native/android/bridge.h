@@ -32,6 +32,10 @@ public:
     virtual void onTextInput(WindowId window, const TextInputReport& report) = 0;
     virtual void onInputPanel(WindowId window, bool isShown) = 0;
     virtual void onWindowIdleInhibit(WindowId window, bool isInhibited) = 0;
+    // Where [window]'s popups shown over [display] are (its overlay's pixels, empty when none is), and whether one
+    // holds a grab: the overlay takes input there, or everywhere during a grab.
+    virtual void onPopupArea(WindowId /*window*/, DisplayId /*display*/, const std::vector<Rect>& /*rectsPx*/,
+                             bool /*hasGrab*/) {}
     // The compositor thread is about to end (detach it from the VM).
     virtual void onThreadExit() {}
 };

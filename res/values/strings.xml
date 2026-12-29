@@ -71,4 +71,8 @@
     <string name="portal_choose_app">Open with</string>
     <string name="portal_access_cancel">Cancel</string>
     <string name="portal_email_failed">No email app could open this message.</string>
+    <string name="account_title">Share your name and photo with %1$s?</string>
+    <string name="account_title_unknown">Share your name and photo with an app of %1$s?</string>
+    <string name="account_message">It asked who you are.</string>
+    <string name="account_share">Share</string>
 </resources>

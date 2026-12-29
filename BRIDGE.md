@@ -143,6 +143,7 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | `portal.save_file` | `home`, `title`, `name`, `mime` (may be empty) | `ACTION_CREATE_DOCUMENT`, which makes the file | its path; a file made outside the storage is removed and the answer is 2 |
 | `portal.save_files` | `home`, `title`, `names` (at most 64) | `ACTION_OPEN_DOCUMENT_TREE`, then each name made in that folder | their paths in the order of `names`; none when the folder is not of the storage (2) |
 | `portal.screenshot` | `home` | a capture of the display, saved as `Pictures/Screenshots/Screenshot_<date>-<time>.png` | that file |
+| `portal.account` | `home`, `app_id`, `reason` | a dialog; on yes, the Android user's name and photo (saved in the home as `.cache/pc-wayland/account/avatar.png`) | `name` (may be empty) and `paths` with the photo, none without one (1 when denied) |
 | `portal.email` | `app_id`, `addresses`, `cc`, `bcc`, `subject`, `body`, `names` (file names, may be empty strings), `fds` 0 to 4: the attachments | Android's chooser for a draft: `ACTION_SENDTO`, or `ACTION_SEND` with the files as content URIs | none (2 when no app opened it) |
 | `portal.choose_app` | `app_id`, `uri`, `choices` (desktop file ids), `names` (side by side), `last_choice` | a dialog listing the names, the last choice first | none; `choice`, the id picked (1 when cancelled) |
 | `portal.pick_color` | `app_id` | the display's capture frozen over the desktop; the person taps a pixel | none; `color`, `#rrggbb` (1 when cancelled) |

@@ -71,4 +71,8 @@
     <string name="portal_choose_app">Abrir com</string>
     <string name="portal_access_cancel">Cancelar</string>
     <string name="portal_email_failed">Nenhum app de e-mail conseguiu abrir esta mensagem.</string>
+    <string name="account_title">Compartilhar seu nome e foto com %1$s?</string>
+    <string name="account_title_unknown">Compartilhar seu nome e foto com um app de %1$s?</string>
+    <string name="account_message">O app quer saber quem você é.</string>
+    <string name="account_share">Compartilhar</string>
 </resources>

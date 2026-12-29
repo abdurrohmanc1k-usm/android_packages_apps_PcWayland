@@ -31,7 +31,7 @@ import kotlin.reflect.KClass
 /**
  * What a Linux app asked through the portal and the person answers in Android ([LinuxPortal]): the document
  * picker (open files or a folder, save a file), a permission question, sharing the screen, global shortcuts, typing
- * into Linux windows, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
+ * into Linux windows, who the person is, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
  */
 class PortalActivity : Activity() {
     private val portal get() = (application as WaylandApp).portal
@@ -47,6 +47,7 @@ class PortalActivity : Activity() {
         PortalRequest.ScreenCastStart::class to ::askToShare,
         PortalRequest.ShortcutsBind::class to ::askForShortcuts,
         PortalRequest.RemoteStart::class to ::askToType,
+        PortalRequest.Account::class to ::askForAccount,
         PortalRequest.ChooseApp::class to { chooseApp(it.request as PortalRequest.ChooseApp) },
         PortalRequest.PickColor::class to ::pickColor,
         PortalRequest.Print::class to { print(it.request as PortalRequest.Print, it.printFile) },
@@ -133,6 +134,17 @@ class PortalActivity : Activity() {
                 portal.onPicked(token, request.choices[which].id)
             }
             .setNegativeButton(R.string.portal_access_cancel) { _, _ -> }
+            .setOnDismissListener { finish() }
+            .showOnTop()
+    }
+
+    private fun askForAccount(waiting: LinuxPortal.Waiting) {
+        val request = waiting.request as PortalRequest.Account
+        AlertDialog.Builder(this)
+            .setTitle(titleOf(request.appId, waiting.peer.container, R.string.account_title, R.string.account_title_unknown))
+            .setMessage(request.reason.ifEmpty { getString(R.string.account_message) })
+            .setPositiveButton(R.string.account_share) { _, _ -> answer(true) }
+            .setNegativeButton(R.string.portal_access_deny) { _, _ -> answer(false) }
             .setOnDismissListener { finish() }
             .showOnTop()
     }

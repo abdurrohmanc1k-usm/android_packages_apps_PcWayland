@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.UserHandle
+import android.os.UserManager
 import android.provider.DocumentsContract
 import android.system.Os
 import android.util.Log
@@ -86,6 +88,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.Screenshot::class to { peer, request, _ ->
             worker.execute { saveScreenshot(peer, request as PortalRequest.Screenshot) }
         },
+        PortalRequest.Account::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.Email::class to { peer, request, fds -> composeEmail(peer, request as PortalRequest.Email, fds) },
         PortalRequest.ChooseApp::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.PickColor::class to { peer, request, _ -> worker.execute { pickColor(peer, request) } },
@@ -123,6 +126,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
             answerShortcuts(entry.peer, entry.request.id, plan.known + plan.asked)
         },
         PortalRequest.RemoteStart::class to ::startRemote,
+        PortalRequest.Account::class to { entry -> worker.execute { answerAccount(entry) } },
     )
 
     // What a "no" answers instead of "cancelled": a bind request keeps the shortcuts it had.
@@ -385,6 +389,24 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         peer.send(PortalReplies.response(request.id, responseOf(isSaved, Portal.RESPONSE_FAILED), paths))
     }
 
+    // The Android user's name and photo (the photo saved in the shared home, where the container reads it); an
+    // empty name and no photo are answered as they are, and pc-portal falls back to the login.
+    private fun answerAccount(entry: Waiting) {
+        val request = entry.request as PortalRequest.Account
+        val users = app.getSystemService(UserManager::class.java)
+        val photo = runCatching { users.getUserIcon(UserHandle.myUserId()) }.getOrNull()
+        val saved = photo?.let { saveAvatar(it, request.home) }
+        entry.peer.send(PortalReplies.account(request.id, users.userName.orEmpty(), listOfNotNull(saved)))
+    }
+
+    private fun saveAvatar(photo: Bitmap, home: String): String? {
+        val created = files.replaceFile(AVATAR_FOLDER, PNG_TYPE, AVATAR_NAME, home) ?: return null
+        val isSaved = runCatching {
+            app.contentResolver.openOutputStream(created.first)?.use { photo.compress(Bitmap.CompressFormat.PNG, PNG_QUALITY, it) }
+        }.getOrNull() == true
+        return created.second.takeIf { isSaved }
+    }
+
     // The display as it is now, frozen: the person taps the pixel on it (PortalActivity).
     private fun pickColor(peer: BridgePeer, request: PortalRequest) {
         val screen = captureScreen()
@@ -434,6 +456,8 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
         const val PRINT_FOLDER = "print"
         const val PNG_TYPE = "image/png"
+        const val AVATAR_NAME = "avatar.png"
+        val AVATAR_FOLDER = listOf(".cache", "pc-wayland", "account")
         const val BINARY_TYPE = "application/octet-stream"
         const val PNG_QUALITY = 100
         const val TOKEN_BYTES = 16

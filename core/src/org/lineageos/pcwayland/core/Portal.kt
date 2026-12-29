@@ -114,6 +114,12 @@ sealed interface PortalRequest {
         val attachmentNames: List<String>,
     ) : PortalRequest
 
+    /**
+     * Who the person is (Account's GetUserInformation): the Android user's name and photo, once the person agrees. [reason] is
+     * the app's, in its words; [home] is where the photo is saved.
+     */
+    data class Account(override val id: Long, val home: String, val appId: String, val reason: String) : PortalRequest
+
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String) : PortalRequest
 
@@ -196,6 +202,7 @@ sealed interface PortalRequest {
                     m.string("body").orEmpty().take(MAX_BODY_CHARS), stringsOf(m, "names").take(Bridge.MAX_FDS_PER_LINE),
                 )
             },
+            "account" to { m, id -> homeOf(m)?.let { Account(id, it, appIdOf(m), textOf(m, "reason")) } },
             "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },
@@ -292,6 +299,12 @@ object PortalReplies {
     fun picked(id: Long, key: String, value: String) = BridgeMessage(
         "${Portal.SERVICE}.response",
         mapOf("id" to id, "response" to Portal.RESPONSE_OK, "paths" to emptyList<String>(), key to value),
+    )
+
+    /** The person's name, and the photo's path in [paths] (none without one). */
+    fun account(id: Long, name: String, paths: List<String>) = BridgeMessage(
+        "${Portal.SERVICE}.response",
+        mapOf("id" to id, "response" to Portal.RESPONSE_OK, "paths" to paths, "name" to name),
     )
 
     /** A screen cast started: the mirror's size; the line carries the cast socket (BRIDGE.md, "The cast socket"). */

@@ -71,4 +71,8 @@
     <string name="portal_choose_app">打开方式</string>
     <string name="portal_access_cancel">取消</string>
     <string name="portal_email_failed">没有可打开此邮件的应用。</string>
+    <string name="account_title">与%1$s分享你的姓名和照片？</string>
+    <string name="account_title_unknown">与%1$s中的应用分享你的姓名和照片？</string>
+    <string name="account_message">该应用想知道你是谁。</string>
+    <string name="account_share">分享</string>
 </resources>

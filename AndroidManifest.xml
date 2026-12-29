@@ -394,6 +394,16 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.PcWayland.Invisible" />
 
+        <!-- Whether a container may use the microphone, asked once when its choice is "ask" (README, "Audio").
+             MicAccess starts it; it ends once answered. -->
+        <activity
+            android:name=".MicQuestionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:theme="@style/Theme.PcWayland.Invisible" />
+
         <!-- Opens an Android file with a Linux app (README, "Open with Linux apps"). Files names the app
              (EXTRA_SHORTCUT); Android's chooser reaches it through the aliases below. Never recreated on a
              configuration change, as LaunchActivity. -->
@@ -530,6 +540,12 @@
             android:authorities="org.lineageos.pcwayland.games"
             android:exported="true"
             android:readPermission="android.permission.ACCESS_SHORTCUTS" />
+
+        <!-- The Linux apps' own players for PcSound (README, "Audio"): call() only, and only the system app id. -->
+        <provider
+            android:name=".LinuxAudioProvider"
+            android:authorities="org.lineageos.pcwayland.audio"
+            android:exported="true" />
 
         <provider
             android:name=".OpenProvider"

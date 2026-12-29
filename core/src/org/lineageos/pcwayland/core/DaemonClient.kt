@@ -26,8 +26,15 @@ sealed interface DaemonResult<out T> {
 /**
  * A container, as `list` shows it; [user] is the person's account inside (home /home/<user>). With [isOwnHome] the
  * home is the container's own and Android's storage is at /mnt/android instead (PcTerminal, "Own home").
+ * [microphone] is the person's choice for its microphone ([MicChoice]: allow, ask or deny).
  */
-data class LinuxContainer(val name: String, val isRunning: Boolean, val user: String = "", val isOwnHome: Boolean = false)
+data class LinuxContainer(
+    val name: String,
+    val isRunning: Boolean,
+    val user: String = "",
+    val isOwnHome: Boolean = false,
+    val microphone: String = MicChoice.ALLOW,
+)
 
 /** A [Desktop Action] of an app: a jump list entry. [execArgs] keeps the field codes (DesktopExec.expand). */
 data class LinuxAppAction(val id: String, val name: String, val argv: List<String>, val execArgs: List<String>)
@@ -142,6 +149,10 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
     fun settings(values: AndroidSettings): DaemonResult<Int> =
         request(mapOf("cmd" to "settings") + values.toFields()) { reply -> (reply["applied"] as? Number)?.toInt() ?: 0 }
 
+    /** The person's microphone choice for [container] ([MicChoice]), kept by the daemon (`container_options`). */
+    fun saveMicrophone(container: String, choice: String): DaemonResult<Unit> =
+        request(mapOf("cmd" to "container_options", "name" to container, "microphone" to choice)) { }
+
     private fun <T> request(fields: Map<String, Any?>, build: (Map<*, *>) -> T): DaemonResult<T> = try {
         transport.send(Json.write(mapOf("id" to nextId++) + fields) + "\n", null)
         readReply(build)
@@ -161,7 +172,13 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
 
     private fun Map<*, *>.toContainer(): LinuxContainer? {
         val name = this["name"] as? String ?: return null
-        return LinuxContainer(name, this["state"] == "running", this["user"] as? String ?: "", this["own_home"] == true)
+        return LinuxContainer(
+            name,
+            this["state"] == "running",
+            this["user"] as? String ?: "",
+            this["own_home"] == true,
+            this["microphone"] as? String ?: MicChoice.ALLOW,
+        )
     }
 
     private fun Map<*, *>.toApp(container: String): LinuxApp? {

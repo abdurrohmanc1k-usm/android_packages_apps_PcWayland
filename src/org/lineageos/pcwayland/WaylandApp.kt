@@ -22,6 +22,12 @@ class WaylandApp : Application() {
     /** The containers' xdg-desktop-portal backend (another service of the bridge). */
     val portal by lazy { LinuxPortal(this) }
 
+    /** Android's outputs and inputs as the containers' own sinks and sources, and Linux apps' players (another service). */
+    val audio by lazy { LinuxAudio(this, CompositorService.audioDir()) }
+
+    /** Each container's microphone choice, and the one question for "ask". */
+    val micAccess by lazy { MicAccess(this) }
+
     override fun onCreate() {
         super.onCreate()
         windows = WindowHub(this)

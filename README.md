@@ -91,8 +91,13 @@ Linux screen reader (Orca) can run in a container.
    `TaskFit` resizes the freeform task by the difference (`AppTask.moveTaskTo`, top left corner kept), so
    the frame matches the content instead of showing a black band at the right and bottom. Maximized and
    full screen windows are left alone.
-4. Title and app id (`set_title`, `set_app_id`) become the task description; the icon is the one the
-   app's desktop file names (looked up by app id).
+4. Title and app id (`set_title`, `set_app_id`) become the task description. The icon is the one the app gave the
+   window with `xdg_toplevel_icon_v1` while it has one (AppImages, Wine and Proton games, Python, Java and Electron
+   apps whose app id matches no desktop file): a name that a desktop file of the catalog uses as its `Icon=` (or as
+   its id) shows that file's icon, else the largest of the shm buffers it added, copied when it is added because the
+   client may free the buffer (up to 512 pixels, scaled to 256 for the task). `set_icon` is applied on the next commit;
+   a null or empty icon puts the desktop file's icon back, looked up by app id. The app's own icon wins over the
+   desktop file's, as the protocol describes the reset.
 5. Unmapping or destroying the toplevel finishes the Activity. A user close never removes the task first:
    `WindowActivity` declares `org.lineageos.window.PROPERTY_HANDLES_CLOSE_REQUEST`, so frameworks/base
    (`AppCloseRequest`, used by Shell's `DesktopTasksController.closeTask` and `ActivityTaskManagerService.removeTask`)
@@ -813,6 +818,7 @@ and tries again every 5 s.
 | zwp_input_method_manager_v2 (a Wayland input method such as Fcitx5: popup surface, keyboard grab) | 1 |
 | zwp_virtual_keyboard_manager_v1 (keys with a keymap of their own, as Fcitx5 forwards them) | 1 |
 | xdg_activation_v1 (raises the window's task) | 1 |
+| xdg_toplevel_icon_manager_v1 (the app's own window icon: name or the largest shm buffer) | 1 |
 | pc_tray_manager_v1 (ours, for pc-tray) | 1 |
 
 The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for the input method and virtual keyboard, see

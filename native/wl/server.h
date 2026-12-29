@@ -25,6 +25,7 @@ class Seat;
 class Outputs;
 class Dmabuf;
 class Activation;
+class ToplevelIcons;
 class Tray;
 class Selection;
 class PrimarySelection;
@@ -145,6 +146,7 @@ private:
     std::unique_ptr<Outputs> outputs_;
     std::unique_ptr<Dmabuf> dmabuf_;
     std::unique_ptr<Activation> activation_;
+    std::unique_ptr<ToplevelIcons> toplevelIcons_;
     std::unique_ptr<Tray> tray_;
     std::unique_ptr<Selection> selection_;
     std::unique_ptr<PrimarySelection> primarySelection_;

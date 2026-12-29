@@ -41,6 +41,7 @@ public:
     void present(const WindowFrame& frame) override;
     void onCursor(WindowId window, const std::optional<CursorImage>& image) override;
     void onPointerLock(WindowId window, bool isLocked) override;
+    void onWindowIcon(WindowId window, const WindowIcon& icon) override;
     void onTrayItemChanged(TrayItemId item, const TrayItemState& state) override;
     void onTrayItemRemoved(TrayItemId item) override;
     void onClipboard(ClipKind kind, const std::vector<uint8_t>& bytes) override;

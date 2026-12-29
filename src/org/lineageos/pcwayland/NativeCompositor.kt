@@ -36,6 +36,9 @@ object NativeCompositor {
         // or (shape not 0) the wp_cursor_shape_device_v1.shape the client asked for, which has no image.
         fun onCursor(window: Int, pixels: IntArray?, width: Int, height: Int, surfaceWidth: Int, surfaceHeight: Int, hotX: Int, hotY: Int, shape: Int)
         fun onPointerLock(window: Int, isLocked: Boolean)
+        // xdg_toplevel_icon_v1: the icon the app gave the window (a name, and the pixels of its largest buffer, ARGB,
+        // [size] on a side), or neither when it took it back.
+        fun onWindowIcon(window: Int, name: String, pixels: IntArray?, size: Int) {}
         // The text field of the window's focused surface changed (zwp_text_input_v3), and the client asked
         // for the on-screen keyboard to show or hide.
         fun onTextInput(window: Int, field: TextFieldReport) {}
@@ -132,6 +135,10 @@ object NativeCompositor {
 
     @JvmStatic
     fun onPointerLock(window: Int, isLocked: Boolean) = onMain { onPointerLock(window, isLocked) }
+
+    @JvmStatic
+    fun onWindowIcon(window: Int, name: ByteArray, pixels: IntArray?, size: Int) =
+        onMain { onWindowIcon(window, name.decodeToString(), pixels, size) }
 
     /** The cursor rectangle is in window pixels, width -1 when the client sends none. */
     @JvmStatic

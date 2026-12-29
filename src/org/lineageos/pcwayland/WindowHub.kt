@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -40,6 +41,8 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         var pendingDisplay: Int? = null,
         // Set from a user close until the client answers (unmaps, or opens a dialog of its own, like a save prompt).
         var closeWatch: Runnable? = null,
+        // The icon the app gave the window (xdg_toplevel_icon_v1); null: the desktop file's.
+        var clientIcon: Bitmap? = null,
     )
 
     /** The Activity a window opens in, and the height of the caption Android draws above it. */
@@ -226,6 +229,13 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         records[window]?.activity?.view?.setCursor(pixels, width, height, surfaceWidth, surfaceHeight, hotX, hotY, shape)
     }
 
+    // A name the desktop files know (their Icon=) shows that file's icon; else the largest buffer the app gave.
+    override fun onWindowIcon(window: Int, name: String, pixels: IntArray?, size: Int) {
+        val record = records[window] ?: return
+        record.clientIcon = AppCatalog(context).bitmapForIconName(name) ?: pixels?.let { IconBitmaps.fromPixels(it, size, ICON_PX) }
+        record.activity?.updateTaskDescription()
+    }
+
     override fun onPointerLock(window: Int, isLocked: Boolean) {
         records[window]?.activity?.view?.setPointerLocked(isLocked)
     }
@@ -325,6 +335,7 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
 
     companion object {
         private const val REOPEN_DELAY_MS = 1500L
+        private const val ICON_PX = 256
         private const val UNRESPONSIVE_MS = 8000L
         private const val X11_KILL = "/run/pc-x11/bin/pc-x11-kill"
         private val FULLSCREEN_REQUESTS = setOf(WindowRequest.FULLSCREEN, WindowRequest.EXIT_FULLSCREEN)

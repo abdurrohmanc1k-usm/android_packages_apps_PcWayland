@@ -188,6 +188,8 @@ void Presenter::onInputPanel(WindowId window, bool isShown) { bridge_.onInputPan
 
 void Presenter::onPointerLock(WindowId window, bool isLocked) { bridge_.onPointerLock(window, isLocked); }
 
+void Presenter::onWindowIcon(WindowId window, const WindowIcon& icon) { bridge_.onWindowIcon(window, icon); }
+
 Presenter::Node& Presenter::nodeFor(WindowLayers& window, const NodeState& state) {
     auto found = window.nodes.find(state.id);
     if (found != window.nodes.end()) return found->second;

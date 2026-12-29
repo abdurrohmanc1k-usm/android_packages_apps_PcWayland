@@ -43,7 +43,7 @@ bool gHasStylus = false;
 
 struct Callbacks {
     jmethodID mapped, changed, unmapped, request, drag, sized, cursor, lock, trayItem, trayRemoved, clipboard, textInput,
-        inputPanel, dragStart, keyMonitor, clientPid, displayRequest;
+        inputPanel, dragStart, keyMonitor, clientPid, displayRequest, icon;
 } gCallbacks;
 
 JNIEnv* envForThisThread() {
@@ -147,6 +147,21 @@ public:
         JNIEnv* env = envForThisThread();
         env->CallStaticVoidMethod(gClass, gCallbacks.lock, jint(window), jboolean(isLocked));
         clearException(env);
+    }
+
+    // The name as UTF-8 bytes (empty: none) and the pixels of the largest buffer (null: none), size x size.
+    void onWindowIcon(WindowId window, const WindowIcon& icon) override {
+        JNIEnv* env = envForThisThread();
+        jbyteArray name = bytesOf(env, icon.name);
+        jintArray pixels = nullptr;
+        if (!icon.pixels.empty()) {
+            pixels = env->NewIntArray(jsize(icon.pixels.size()));
+            env->SetIntArrayRegion(pixels, 0, jsize(icon.pixels.size()), reinterpret_cast<const jint*>(icon.pixels.data()));
+        }
+        env->CallStaticVoidMethod(gClass, gCallbacks.icon, jint(window), name, pixels, jint(icon.size));
+        clearException(env);
+        env->DeleteLocalRef(name);
+        if (pixels) env->DeleteLocalRef(pixels);
     }
 
     // The menu goes as parallel arrays, the labels in one array, each ended by a 0 byte (clampTrayText
@@ -753,6 +768,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gCallbacks.drag = env->GetStaticMethodID(gClass, "onWindowDrag", "(II)V");
     gCallbacks.sized = env->GetStaticMethodID(gClass, "onWindowSized", "(IIIII)V");
     gCallbacks.cursor = env->GetStaticMethodID(gClass, "onCursor", "(I[IIIIIIII)V");
+    gCallbacks.icon = env->GetStaticMethodID(gClass, "onWindowIcon", "(I[B[II)V");
     gCallbacks.lock = env->GetStaticMethodID(gClass, "onPointerLock", "(IZ)V");
     gCallbacks.trayItem = env->GetStaticMethodID(gClass, "onTrayItem", "(I[B[BIZIII[B[I[I[I[B)V");
     gCallbacks.trayRemoved = env->GetStaticMethodID(gClass, "onTrayItemRemoved", "(I)V");

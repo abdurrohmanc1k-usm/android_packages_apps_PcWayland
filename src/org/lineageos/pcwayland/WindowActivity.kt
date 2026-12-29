@@ -119,7 +119,8 @@ open class WindowActivity : Activity() {
     fun updateTaskDescription() {
         val record = hub.recordOf(window) ?: return
         val label = record.title.ifEmpty { record.appId }
-        val icon = AppCatalog(this).bitmapForAppId(record.appId)
+        // The icon the app gave its window wins; without one (or after it took it back) it is the desktop file's.
+        val icon = record.clientIcon ?: AppCatalog(this).bitmapForAppId(record.appId)
         @Suppress("DEPRECATION")
         setTaskDescription(ActivityManager.TaskDescription(label, icon))
     }

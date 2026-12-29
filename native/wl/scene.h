@@ -51,6 +51,15 @@ struct WindowInfo {
     bool isSelfDecorated = false;
 };
 
+// The icon a client gave its window (xdg_toplevel_icon_v1): a name, and the pixels of the largest buffer it added,
+// square, 0xAARRGGBB not premultiplied. Empty: the client has none, or took it back.
+struct WindowIcon {
+    std::string name;
+    int32_t size = 0;
+    std::vector<uint32_t> pixels;
+    bool isEmpty() const { return name.empty() && pixels.empty(); }
+};
+
 enum class WindowRequest { Fullscreen, ExitFullscreen, Minimize, Maximize, ExitMaximize, Activate };
 
 // One surface of a window's tree, as it should look after the commit. Positions are logical and
@@ -136,6 +145,8 @@ public:
     virtual void onWindowMapped(WindowId window, const WindowInfo& info) = 0;
     virtual void onWindowChanged(WindowId window, const WindowInfo& info) = 0;
     virtual void onWindowUnmapped(WindowId window) = 0;
+    // xdg_toplevel_icon_v1.set_icon took effect (also an empty icon: back to the desktop file's).
+    virtual void onWindowIcon(WindowId /*window*/, const WindowIcon& /*icon*/) {}
     virtual void onWindowRequest(WindowId window, WindowRequest request) = 0;
     // xdg_toplevel.set_fullscreen named an output: the window should go to that Android display. Sent before the
     // Fullscreen request it belongs to.

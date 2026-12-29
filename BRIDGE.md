@@ -321,6 +321,35 @@ A key the compositor took: the members of `KeyEvent` (`keycode` is the evdev cod
 sent. TalkBack stays quiet over the windows of a container whose pc-a11y is connected (Settings.Secure
 `pc_linux_quiet_talkback`, 1 by default).
 
+## Service `audio`
+
+`x11/pc-audio`, started by pc-portal with the session, makes the container's PipeWire sinks and sources for Android's
+own outputs and inputs, and (when the person turned it on) a sink per Linux app that Android plays on a player of its
+own (`src/LinuxAudio.kt`, `core/AudioDevices.kt`). Every pipe is a FIFO Android makes in the audio folder
+(`/run/pc-wayland/audio`) before it names it; pc-audio loads `libpipewire-module-pipe-tunnel` on it. On hello, Android
+removes every pipe an earlier connection of the container had and announces every device again; when the connection
+ends it removes them all, and pc-audio unloads their modules.
+
+### Android to client
+
+- `{"type":"audio.settings","per_app":false}`: after hello and whenever `pc_linux_audio_per_app` changes. With
+  `per_app` false pc-audio moves no stream and lets every app sink go.
+- `{"type":"audio.device_added","kind":"sink","id":12,"node":"android-out-12","fifo":"/run/pc-wayland/audio/debian.out.12","description":"DELL U2720Q (Display)","rate":48000,"channels":6,"position":"FL,FR,FC,LFE,RL,RR"}`:
+  an Android output (`kind` `sink`: pc-audio writes S16LE of that rate and channels, interleaved in `position`'s
+  order) or input (`source`: Android writes, while the source reads). `id` is `AudioDeviceInfo.getId`.
+- `{"type":"audio.device_removed","kind":"sink","id":12,"node":"android-out-12"}`: the device is gone; so is its FIFO.
+- `{"type":"audio.app_ready","app":"firefox","node":"android-app-3","fifo":"/run/pc-wayland/audio/debian.app.3","rate":48000,"channels":2,"position":"FL,FR"}`:
+  the answer to `app_open`: the app's player waits on that FIFO.
+- `{"type":"audio.app_refused","app":"firefox"}`: no player (per-app players are off, or the container holds 32).
+
+### Client to Android
+
+- `{"type":"audio.app_open","app":"firefox","name":"Firefox","binary":"firefox"}`: a Linux app plays through the
+  default sink. `app` is pc-audio's key for it (the binary, else `application.name`, else the node's name), `name`
+  what Android shows (`application.name`, else the binary), `binary` `application.process.binary`.
+- `{"type":"audio.app_close","app":"firefox"}`: the app's sink is gone (no stream for 30 s, per-app players turned
+  off, or "Android" is no longer the default sink); Android stops its player and removes its FIFO.
+
 ## Adding a service
 
 1. A `BridgeHandler` in `src/` with the service's name; `CompositorService` lists it for

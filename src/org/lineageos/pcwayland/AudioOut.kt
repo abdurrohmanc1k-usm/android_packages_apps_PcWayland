@@ -5,16 +5,23 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
+import org.lineageos.pcwayland.core.AudioFormats
 import org.lineageos.pcwayland.core.AudioOutFormat
+import org.lineageos.pcwayland.core.PcmFormat
 import org.lineageos.pcwayland.core.PcmFrames
 import java.io.FileDescriptor
 
 /**
- * One container's sound: its PipeWire writes PCM ([AudioOutFormat]) into the FIFO at [path]
- * (/run/pc-wayland/audio/<container>.out inside, see [AudioHub]) and one thread plays it through [AudioPlayer].
+ * One sound pipe: a container's PipeWire writes PCM of [format] into the FIFO at [path] and one thread plays it
+ * through [AudioPlayer], on [control]'s output. The container's default sink writes /run/pc-wayland/audio/<container>.out
+ * ([AudioHub]); each Android device's sink and each Linux app's player have pipes of their own ([LinuxAudio]).
  * The FIFO is opened as [Fifos.open] does.
  */
-class AudioOut(private val path: String) {
+class AudioOut(
+    private val path: String,
+    private val format: PcmFormat = AudioFormats.PLAYBACK,
+    private val control: PlayerControl = PlayerControl(),
+) {
     @Volatile
     private var isRunning = false
     private var thread: Thread? = null
@@ -34,8 +41,8 @@ class AudioOut(private val path: String) {
     }
 
     private fun run() {
-        val player = AudioPlayer()
-        val frames = PcmFrames(AudioOutFormat.PIPE_BYTES)
+        val player = AudioPlayer(format, control)
+        val frames = PcmFrames(format.pipeBytes, format.frameBytes)
         while (isRunning) {
             val fd = openFifo()
             if (fd == null) {
@@ -78,7 +85,7 @@ class AudioOut(private val path: String) {
 
     // A small pipe keeps what the writer is ahead (the latency) short.
     private fun shrinkPipe(fd: FileDescriptor) {
-        runCatching { Os.fcntlInt(fd, F_SETPIPE_SZ, AudioOutFormat.PIPE_BYTES) }
+        runCatching { Os.fcntlInt(fd, F_SETPIPE_SZ, format.pipeBytes) }
             .onFailure { Log.w(TAG, "audio-out: pipe size: ${it.message}") }
     }
 

@@ -59,6 +59,23 @@ class DaemonClientTest {
     }
 
     @Test
+    fun aContainerCarriesItsMicrophoneChoice() {
+        val transport = ScriptedTransport("""{"id":1,"ok":true,"containers":[{"name":"debian","state":"running","microphone":"ask"}]}""")
+        val result = DaemonClient(transport).containers() as DaemonResult.Ok
+        assertEquals("ask", result.value.single().microphone)
+    }
+
+    @Test
+    fun theMicrophoneChoiceIsSavedWithContainerOptions() {
+        val transport = ScriptedTransport("""{"id":1,"ok":true,"container":{"name":"debian","microphone":"deny"}}""")
+        assertEquals(DaemonResult.Ok(Unit), DaemonClient(transport).saveMicrophone("debian", "deny"))
+        val request = Json.parse(transport.sent.single().trim()) as Map<*, *>
+        assertEquals("container_options", request["cmd"])
+        assertEquals("debian", request["name"])
+        assertEquals("deny", request["microphone"])
+    }
+
+    @Test
     fun execSendsTheEnvironment() {
         val transport = ScriptedTransport("""{"id":1,"ok":true,"pid":42}""")
         val result = DaemonClient(transport).exec("debian", listOf("gedit"), mapOf("GDK_BACKEND" to "wayland"))

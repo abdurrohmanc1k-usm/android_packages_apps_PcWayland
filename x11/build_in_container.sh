@@ -14,7 +14,7 @@ dnf -y -q install xwayland-satellite xkbcomp xkeyboard-config dbus-daemon >/dev/
 dnf -y -q install mesa-dri-drivers mesa-libEGL mesa-libgbm libglvnd-egl >/dev/null
 # pc-tray (sd-bus and a Wayland client), pc-tray-x11 (xcb), pc-notifications, pc-mpris and pc-portal (sd-bus).
 dnf -y -q install gcc-c++ make pkgconf-pkg-config systemd-devel wayland-devel libxcb-devel >/dev/null
-# pc-screencast (a PipeWire client): libpipewire, its client modules, SPA's plugins and client.conf.
+# pc-screencast and pc-audio (PipeWire clients): libpipewire, its client modules, SPA's plugins and client.conf.
 dnf -y -q install pipewire-devel pipewire-libs >/dev/null
 
 build_xwayland() {
@@ -93,6 +93,27 @@ EOF
 	gcc -O2 -Wall -Werror -o "$OUT/bin/pc-screencast" /build/screencast-launcher.c
 }
 
+# pc-audio (x11/pc-audio; pc-portal starts it): Android's sound devices as PipeWire sinks and sources, each a
+# libpipewire-module-pipe-tunnel it loads itself. Behind a launcher like pc-screencast's, for the same reason.
+build_audio() {
+	make -C /src/pc-audio OUT=/build/pc-audio
+	install -D -m 755 /build/pc-audio/pc-audio "$OUT/bin/pc-audio.bin"
+	cat > /build/audio-launcher.c <<EOF
+#include <stdlib.h>
+#include <unistd.h>
+int main(int argc, char **argv)
+{
+	(void)argc;
+	setenv("PIPEWIRE_MODULE_DIR", "$ROOT/lib/pipewire-0.3", 1);
+	setenv("SPA_PLUGIN_DIR", "$ROOT/lib/spa-0.2", 1);
+	setenv("PIPEWIRE_CONFIG_DIR", "$ROOT/share/pipewire", 1);
+	execv("$ROOT/bin/pc-audio.bin", argv);
+	return 127;
+}
+EOF
+	gcc -O2 -Wall -Werror -o "$OUT/bin/pc-audio" /build/audio-launcher.c
+}
+
 # Mesa as Fedora ships it: glvnd's libEGL, Mesa's EGL vendor, GBM with its DRI backend, and the Gallium
 # drivers (radeonsi, iris, crocus, i915, nouveau, r600, r300, virgl, llvmpipe).
 copy_mesa() {
@@ -119,8 +140,11 @@ copy_pipewire() {
 		[ -e "$lib" ] || continue
 		cp -L "$lib" "$OUT/lib/spa-0.2/"
 	done
-	# A stream needs these three: a client.conf that names other ones is a PipeWire this script does not know.
-	for module in protocol-native client-node adapter; do
+	# pc-audio loads the pipe tunnel in its own process, as pc-containerd's pipewire.conf.d does in the server.
+	for module in pipe-tunnel metadata; do cp -L "/usr/lib64/pipewire-0.3/libpipewire-module-$module.so" "$OUT/lib/pipewire-0.3/"; done
+	# A stream needs the first three, pc-audio the metadata and the pipe tunnel (a client.conf that names other ones
+	# is a PipeWire this script does not know).
+	for module in protocol-native client-node adapter metadata pipe-tunnel; do
 		[ -e "$OUT/lib/pipewire-0.3/libpipewire-module-$module.so" ] || { echo "no libpipewire-module-$module" >&2; exit 1; }
 	done
 }
@@ -165,7 +189,7 @@ STAGES=10
 stage() { echo "=== x11 stage $1/$STAGES $2"; }
 stage 1 xwayland; build_xwayland
 stage 2 launcher; build_launcher
-stage 3 tray; build_tray; build_screencast
+stage 3 tray; build_tray; build_screencast; build_audio
 stage 4 programs; copy_programs
 stage 5 mesa; copy_mesa
 stage 6 pipewire; copy_pipewire

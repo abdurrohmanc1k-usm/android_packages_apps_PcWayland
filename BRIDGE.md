@@ -144,6 +144,8 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | `portal.save_files` | `home`, `title`, `names` (at most 64) | `ACTION_OPEN_DOCUMENT_TREE`, then each name made in that folder | their paths in the order of `names`; none when the folder is not of the storage (2) |
 | `portal.screenshot` | `home` | a capture of the display, saved as `Pictures/Screenshots/Screenshot_<date>-<time>.png` | that file |
 | `portal.account` | `home`, `app_id`, `reason` | a dialog; on yes, the Android user's name and photo (saved in the home as `.cache/pc-wayland/account/avatar.png`) | `name` (may be empty) and `paths` with the photo, none without one (1 when denied) |
+| `portal.location_start` | `app_id`, `accuracy` (GeoClue's level, 0 to 5), `distance` (meters), `time` (seconds) | `LocationManager` updates for that client (asks Android's permission first when missing) | no answer: fixes (`portal.location`), or `portal.location_stopped` when it cannot run |
+| `portal.location_stop` | the `id` of the start | removes its updates | no answer |
 | `portal.email` | `app_id`, `addresses`, `cc`, `bcc`, `subject`, `body`, `names` (file names, may be empty strings), `fds` 0 to 4: the attachments | Android's chooser for a draft: `ACTION_SENDTO`, or `ACTION_SEND` with the files as content URIs | none (2 when no app opened it) |
 | `portal.choose_app` | `app_id`, `uri`, `choices` (desktop file ids), `names` (side by side), `last_choice` | a dialog listing the names, the last choice first | none; `choice`, the id picked (1 when cancelled) |
 | `portal.pick_color` | `app_id` | the display's capture frozen over the desktop; the person taps a pixel | none; `color`, `#rrggbb` (1 when cancelled) |
@@ -175,6 +177,13 @@ portal's (0 done, 1 cancelled by the person, 2 failed).
 A started screen cast: `{"type":"portal.response","id":9,"response":0,"paths":[],"width":1920,"height":1080,"fds":1}`.
 The cast runs until its socket closes on either side, `portal.screencast_stop`, or the end of the connection
 (Android stops every cast of the connection). A connection runs 4 casts at most.
+
+### Android to client: location
+
+- `{"type":"portal.location","id":3,"latitude":-15.78,"longitude":-47.93,"time":1766000000000,"accuracy":20.0}`: a fix of
+  the `portal.location_start` with that `id`; `altitude`, `speed` (m/s) and `heading` (degrees) only when Android knows them.
+- `{"type":"portal.location_stopped","id":3}`: Android cannot give that client fixes. pc-portal sends the started clients'
+  lines again after every hello.
 
 ### Android to client: shortcuts and remote control
 

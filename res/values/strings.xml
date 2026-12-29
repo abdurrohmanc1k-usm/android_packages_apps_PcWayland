@@ -75,4 +75,5 @@
     <string name="account_title_unknown">Share your name and photo with an app of %1$s?</string>
     <string name="account_message">It asked who you are.</string>
     <string name="account_share">Share</string>
+    <string name="portal_location_off">Location is off. Turn it on in Settings.</string>
 </resources>

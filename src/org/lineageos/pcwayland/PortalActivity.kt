@@ -6,6 +6,7 @@ import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -31,7 +32,7 @@ import kotlin.reflect.KClass
 /**
  * What a Linux app asked through the portal and the person answers in Android ([LinuxPortal]): the document
  * picker (open files or a folder, save a file), a permission question, sharing the screen, global shortcuts, typing
- * into Linux windows, who the person is, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
+ * into Linux windows, who the person is, the location permission, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
  */
 class PortalActivity : Activity() {
     private val portal get() = (application as WaylandApp).portal
@@ -47,6 +48,7 @@ class PortalActivity : Activity() {
         PortalRequest.ScreenCastStart::class to ::askToShare,
         PortalRequest.ShortcutsBind::class to ::askForShortcuts,
         PortalRequest.RemoteStart::class to ::askToType,
+        PortalRequest.LocationStart::class to { requestPermissions(LinuxLocation.PERMISSIONS, REQUEST_LOCATION) },
         PortalRequest.Account::class to ::askForAccount,
         PortalRequest.ChooseApp::class to { chooseApp(it.request as PortalRequest.ChooseApp) },
         PortalRequest.PickColor::class to ::pickColor,
@@ -83,6 +85,12 @@ class PortalActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         isAnswered = true
         portal.onDocuments(token, urisOf(data).takeIf { resultCode == RESULT_OK }.orEmpty())
+        finish()
+    }
+
+    // Android's own question for the location permission; the answer starts the client or tells it no.
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        answer(grantResults.any { it == PackageManager.PERMISSION_GRANTED })
         finish()
     }
 
@@ -285,6 +293,7 @@ class PortalActivity : Activity() {
     companion object {
         private const val EXTRA_TOKEN = "org.lineageos.pcwayland.extra.PORTAL_TOKEN"
         private const val REQUEST_DOCUMENTS = 1
+        private const val REQUEST_LOCATION = 2
         private const val ANY_TYPE = "*/*"
         private const val BINARY_TYPE = "application/octet-stream"
 

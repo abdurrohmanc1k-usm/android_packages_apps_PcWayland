@@ -76,6 +76,9 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
      */
     val shortcuts = LinuxShortcuts(app)
 
+    /** Location fixes for the containers' GeoClue clients. */
+    private val location by lazy { LinuxLocation(app) }
+
     /** Remote control sessions (RemoteInputStopReceiver stops them). */
     val remote = LinuxRemoteInput(app)
 
@@ -88,6 +91,8 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.Screenshot::class to { peer, request, _ ->
             worker.execute { saveScreenshot(peer, request as PortalRequest.Screenshot) }
         },
+        PortalRequest.LocationStart::class to { peer, request, _ -> startLocation(peer, request as PortalRequest.LocationStart) },
+        PortalRequest.LocationStop::class to { peer, request, _ -> location.stop(peer, request.id) },
         PortalRequest.Account::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.Email::class to { peer, request, fds -> composeEmail(peer, request as PortalRequest.Email, fds) },
         PortalRequest.ChooseApp::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
@@ -127,10 +132,12 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         },
         PortalRequest.RemoteStart::class to ::startRemote,
         PortalRequest.Account::class to { entry -> worker.execute { answerAccount(entry) } },
+        PortalRequest.LocationStart::class to { entry -> runLocation(entry.peer, entry.request as PortalRequest.LocationStart) },
     )
 
     // What a "no" answers instead of "cancelled": a bind request keeps the shortcuts it had.
     private val refusals: Map<KClass<out PortalRequest>, (Waiting) -> Unit> = mapOf(
+        PortalRequest.LocationStart::class to { entry -> entry.peer.send(PortalReplies.locationStopped(entry.request.id)) },
         PortalRequest.ShortcutsBind::class to { entry ->
             answerShortcuts(entry.peer, entry.request.id, entry.shortcutPlan?.known.orEmpty())
         },
@@ -166,6 +173,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         waiting.entries.removeIf { it.value.peer == peer }
         shortcuts.onDisconnected(peer)
         remote.onDisconnected(peer)
+        location.onDisconnected(peer)
     }
 
     override fun onMessage(peer: BridgePeer, message: BridgeMessage, fds: List<FileDescriptor>) {
@@ -387,6 +395,18 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         }.getOrNull() == true
         val paths = listOfNotNull(created?.second?.takeIf { isSaved })
         peer.send(PortalReplies.response(request.id, responseOf(isSaved, Portal.RESPONSE_FAILED), paths))
+    }
+
+    // Without Android's permission the person is asked first (PortalActivity); with location off, a toast says where.
+    private fun startLocation(peer: BridgePeer, request: PortalRequest.LocationStart) {
+        if (!location.hasPermission()) return waitFor(Waiting(peer, request))
+        runLocation(peer, request)
+    }
+
+    private fun runLocation(peer: BridgePeer, request: PortalRequest.LocationStart) {
+        if (peer !in peers) return
+        if (!location.isEnabled()) toast(R.string.portal_location_off)
+        if (!location.start(peer, request)) peer.send(PortalReplies.locationStopped(request.id))
     }
 
     // The Android user's name and photo (the photo saved in the shared home, where the container reads it); an

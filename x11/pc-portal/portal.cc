@@ -30,7 +30,7 @@ Portal::~Portal() {
 int Portal::start() {
     using Adder = int (*)(Portal&);
     static const Adder kInterfaces[] = {addAccess,     addAccount,    addAppChooser,   addBackground,    addEmail,
-                                        addFileChooser, addGlobalShortcuts, addInhibit, addNotification, addPrint,
+                                        addFileChooser, addGeoclue, addGlobalShortcuts, addInhibit, addNotification, addPrint,
                                         addRemoteDesktop, addScreenCast, addScreenshot,  addSettings};
     for (Adder add : kInterfaces) {
         int r = add(*this);
@@ -161,6 +161,16 @@ void Portal::failStale() {
 void Portal::keepBridge() {
     bridge_.keepConnected(helloLine());
     failStale();
+    for (const Keep& keep : keeps_) keep.keep();
+}
+
+int Portal::msUntilWork() const {
+    int ms = bridge_.msUntilRetry();
+    for (const Keep& keep : keeps_) {
+        int next = keep.msUntilNext();
+        if (next >= 0 && (ms < 0 || next < ms)) ms = next;
+    }
+    return ms;
 }
 
 std::vector<int> Portal::watchedFds() const {

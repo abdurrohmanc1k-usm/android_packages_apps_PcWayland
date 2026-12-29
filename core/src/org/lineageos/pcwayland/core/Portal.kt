@@ -120,6 +120,20 @@ sealed interface PortalRequest {
      */
     data class Account(override val id: Long, val home: String, val appId: String, val reason: String) : PortalRequest
 
+    /**
+     * Location fixes for a GeoClue client of the container ([accuracy] is GeoClue's level, 0 to 5), until [LocationStop] of the
+     * same id: one fix at most every [timeSeconds] and [distanceMeters]. They come as [PortalReplies.location].
+     */
+    data class LocationStart(
+        override val id: Long,
+        val appId: String,
+        val accuracy: Int,
+        val distanceMeters: Long,
+        val timeSeconds: Long,
+    ) : PortalRequest
+
+    data class LocationStop(override val id: Long) : PortalRequest
+
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String) : PortalRequest
 
@@ -203,6 +217,10 @@ sealed interface PortalRequest {
                 )
             },
             "account" to { m, id -> homeOf(m)?.let { Account(id, it, appIdOf(m), textOf(m, "reason")) } },
+            "location_start" to { m, id ->
+                LocationStart(id, appIdOf(m), (m.long("accuracy") ?: 0L).toInt(), m.long("distance") ?: 0L, m.long("time") ?: 0L)
+            },
+            "location_stop" to { _, id -> LocationStop(id) },
             "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },
@@ -307,6 +325,19 @@ object PortalReplies {
         mapOf("id" to id, "response" to Portal.RESPONSE_OK, "paths" to paths, "name" to name),
     )
 
+    /** A fix of the location client [id]; GeoClue's unknown values (-1, or no altitude) are left out. */
+    fun location(id: Long, fix: LocationFix) = BridgeMessage(
+        "${Portal.SERVICE}.location",
+        listOfNotNull(
+            "id" to id, "latitude" to fix.latitude, "longitude" to fix.longitude, "time" to fix.millis,
+            fix.accuracy?.let { "accuracy" to it }, fix.altitude?.let { "altitude" to it },
+            fix.speed?.let { "speed" to it }, fix.heading?.let { "heading" to it },
+        ).toMap(),
+    )
+
+    /** Android cannot give the location client [id] fixes (no permission, location off). */
+    fun locationStopped(id: Long) = BridgeMessage("${Portal.SERVICE}.location_stopped", mapOf("id" to id))
+
     /** A screen cast started: the mirror's size; the line carries the cast socket (BRIDGE.md, "The cast socket"). */
     fun castStarted(id: Long, width: Int, height: Int) = BridgeMessage(
         "${Portal.SERVICE}.response",
@@ -351,6 +382,31 @@ object PortalReplies {
             "contrast" to if (appearance.isHighContrast) 1L else 0L,
         ).toMap(),
     )
+}
+
+/** One position, in the units GeoClue uses (degrees, meters, meters per second); null for what Android does not know. */
+data class LocationFix(
+    val latitude: Double,
+    val longitude: Double,
+    val millis: Long,
+    val accuracy: Double?,
+    val altitude: Double?,
+    val speed: Double?,
+    val heading: Double?,
+)
+
+/** Which Android location providers serve a GeoClue accuracy level, best first. */
+object LocationProviders {
+    /** GeoClue's levels: 0 none, 1 country, 2 city, 3 neighborhood, 4 street, 5 exact. */
+    private const val CITY = 2
+    private val COARSE = listOf("fused", "network", "passive")
+    private val FINE = listOf("fused", "gps", "network", "passive")
+
+    fun forAccuracy(level: Int): List<String> = when {
+        level <= 0 -> emptyList()
+        level <= CITY -> COARSE
+        else -> FINE
+    }
 }
 
 /** The eyedropper's answer: "#rrggbb" of an ARGB pixel. */

@@ -771,6 +771,15 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   - The questions (Access, ScreenCast, GlobalShortcuts, RemoteDesktop) are application overlays over the desktop: `PortalActivity` itself is a
     transparent task outside the desk, and a Linux window opened at the same time (OBS's source properties) would
     cover it.
+  - **Location**: xdg-desktop-portal has no backend interface for it: it asks GeoClue2 on the container's system bus,
+    and no GeoClue runs in a container, so pc-portal owns `org.freedesktop.GeoClue2` there (`system-bus.conf` lets it)
+    with the calls that portal makes: `Manager.GetClient`, the client's `DesktopId`, `RequestedAccuracyLevel`,
+    `DistanceThreshold` and `TimeThreshold`, `Start`, `Stop` and `LocationUpdated` with a `Location` object. `Start` asks
+    Android (`portal.location_start`): `LinuxLocation` listens to `LocationManager` on the provider the accuracy fits
+    (country and city: fused, network; neighborhood and up: fused, GPS, network) with the time and distance asked for,
+    and sends each fix (`portal.location`) until the client stops or its connection ends. Android's location permission
+    is asked when missing and location must be on in Settings; otherwise the client turns inactive (`Active`
+    false) and gets no fixes. The permission to share is the frontend's own question, as for any app.
   - **Account**: `GetUserInformation` asks the person (the app's own reason is the dialog's text), then answers with
     the container's login as `id`, the Android user's name (`UserManager.getUserName`, the login when it is empty) and,
     when the user has one, the photo as a PNG at `~/.cache/pc-wayland/account/avatar.png`, made again every time.

@@ -80,6 +80,11 @@ public:
                       const char* interface = "org.freedesktop.impl.portal.Request");
     // Runs the handle's onClose once (as its Close would) and drops the object in tidy().
     void closeHandle(const std::string& handle);
+    // Work an interface does on every pass of the main loop (`keep`), and when the next pass is due (`msUntilNext`:
+    // -1 when it needs none), for what is not a bus or bridge event (connecting again).
+    void onKeep(std::function<void()> keep, std::function<int()> msUntilNext) {
+        keeps_.push_back({std::move(keep), std::move(msUntilNext)});
+    }
     // More fds for the main loop's poll, each with what to do on its events.
     void watch(int fd, FdHandler handler) { watched_[fd] = std::move(handler); }
     void unwatch(int fd) { watched_.erase(fd); }
@@ -89,7 +94,7 @@ public:
     // The main loop's share.
     void keepBridge();
     void tidy();
-    int msUntilWork() const { return bridge_.msUntilRetry(); }
+    int msUntilWork() const;
     int bridgeFd() const { return bridge_.fd(); }
     void onBridgeEvents(short revents) { bridge_.onEvents(revents); }
     std::vector<int> watchedFds() const;
@@ -102,6 +107,10 @@ private:
         ResultsWriter writer;
         uint64_t connection;
         AnswerHandler then;
+    };
+    struct Keep {
+        std::function<void()> keep;
+        std::function<int()> msUntilNext;
     };
     struct Handle {
         sd_bus_slot* slot = nullptr;
@@ -128,6 +137,7 @@ private:
     std::map<uint64_t, Pending> pending_;
     std::map<std::string, Handle> handles_;
     std::map<int, FdHandler> watched_;
+    std::vector<Keep> keeps_;
 };
 
 // Each interface of the backend; the order is the portal file's.
@@ -138,6 +148,7 @@ int addBackground(Portal& portal);
 int addEmail(Portal& portal);
 int addFileChooser(Portal& portal);
 int addGlobalShortcuts(Portal& portal);
+int addGeoclue(Portal& portal);
 int addInhibit(Portal& portal);
 int addNotification(Portal& portal);
 int addPrint(Portal& portal);

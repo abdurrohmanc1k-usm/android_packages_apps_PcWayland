@@ -66,4 +66,6 @@
     <string name="remote_active">%1$s pode digitar nas janelas Linux</string>
     <string name="remote_active_text">Toque em Parar para encerrar.</string>
     <string name="remote_stop">Parar</string>
+    <string name="portal_pick_color_failed">Não foi possível escolher a cor. Tente de novo.</string>
+    <string name="portal_pick_color_hint">Toque na cor que você quer.</string>
 </resources>

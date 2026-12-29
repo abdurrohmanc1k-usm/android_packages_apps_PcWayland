@@ -720,8 +720,10 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     buttons and the default action; their clicks come back as `ActionInvoked` with the app's action and target.
   - **Inhibit**: blocking idle holds a screen-bright wake lock, blocking suspend a partial one, until the app
     closes the request or the connection ends. `CreateMonitor` reports a running session that never ends.
-  - **Screenshot**: a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`; secure
-    windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`.
+  - **Screenshot** (version 2): a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`;
+    secure windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`. `PickColor` (the
+    eyedropper of GIMP 3 and Inkscape) takes the same capture, freezes it over the desktop as an overlay of
+    `PortalActivity`, and the pixel the person taps (or clicks) goes back as the color; Back cancels.
   - **ScreenCast** (version 4): the whole screen as a PipeWire video source, for OBS's "Screen Capture
     (PipeWire)", browsers' screen sharing and video calls. `AvailableSourceTypes` is 1 (monitor) and
     `AvailableCursorModes` 1 (hidden: the pointer is not in the mirror). `Start` asks Android
@@ -911,8 +913,8 @@ Clean places to add them:
   find the bundle's `capivaos-android.desktop` for http, https and mailto (`XDG_DATA_DIRS`); files of a type no
   Linux app takes reach Android only through the portal's `OpenURI` or `xdg-open`.
 - Portals: no window is told apart (`parent_window` is ignored): a screenshot is always the whole display, and
-  the picker and dialogs open as Android windows of their own. No `PickColor`, `SaveFiles`,
-  `RemoteDesktop`, `GlobalShortcuts`, `Email`, `Account`, `Wallpaper`, `Background` or `DynamicLauncher`.
+  the picker and dialogs open as Android windows of their own. No `SaveFiles`,
+  `Email`, `Account`, `Wallpaper` or `DynamicLauncher`.
 - ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
   picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and
   `restore_data` are ignored). Secure windows come out black. DmaBuf needs the consumer to import LINEAR buffers;

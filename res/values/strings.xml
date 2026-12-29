@@ -66,4 +66,6 @@
     <string name="remote_active">%1$s can type in Linux windows</string>
     <string name="remote_active_text">Tap Stop to end it.</string>
     <string name="remote_stop">Stop</string>
+    <string name="portal_pick_color_failed">Could not pick a color. Try again.</string>
+    <string name="portal_pick_color_hint">Tap the color you want.</string>
 </resources>

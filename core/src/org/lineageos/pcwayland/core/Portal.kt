@@ -82,6 +82,9 @@ sealed interface PortalRequest {
     /** The screen, saved into the home's Pictures/Screenshots. */
     data class Screenshot(override val id: Long, val home: String) : PortalRequest
 
+    /** The eyedropper: the person taps a pixel of the display's picture (Screenshot's PickColor). */
+    data class PickColor(override val id: Long) : PortalRequest
+
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String) : PortalRequest
 
@@ -146,6 +149,7 @@ sealed interface PortalRequest {
                 homeOf(m)?.let { SaveFile(id, it, titleOf(m), OpenWith.safeNameOf(m.string("name").orEmpty()), mimeOf(m)) }
             },
             "screenshot" to { m, id -> homeOf(m)?.let { Screenshot(id, it) } },
+            "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },
             "uninhibit" to { _, id -> Uninhibit(id) },
@@ -228,6 +232,12 @@ object PortalReplies {
         mapOf("id" to id, "response" to response, "paths" to paths),
     )
 
+    /** A request the person answered with one value: [key] is the member pc-portal reads it from (a color, a choice). */
+    fun picked(id: Long, key: String, value: String) = BridgeMessage(
+        "${Portal.SERVICE}.response",
+        mapOf("id" to id, "response" to Portal.RESPONSE_OK, "paths" to emptyList<String>(), key to value),
+    )
+
     /** A screen cast started: the mirror's size; the line carries the cast socket (BRIDGE.md, "The cast socket"). */
     fun castStarted(id: Long, width: Int, height: Int) = BridgeMessage(
         "${Portal.SERVICE}.response",
@@ -272,6 +282,11 @@ object PortalReplies {
             "contrast" to if (appearance.isHighContrast) 1L else 0L,
         ).toMap(),
     )
+}
+
+/** The eyedropper's answer: "#rrggbb" of an ARGB pixel. */
+object PortalColors {
+    fun hexOf(argb: Int) = "#%06x".format(argb and 0xffffff)
 }
 
 /** Where the portal's files are, in Android's storage and in the containers' shared home. */

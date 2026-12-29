@@ -42,13 +42,14 @@ import kotlin.reflect.KClass
 class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     /**
      * A request the person answers in [PortalActivity]; [printFile] is the PDF of a print request, [shortcutPlan] what a
-     * bind request asks for.
+     * bind request asks for, [screen] the picture of the display a color is picked from.
      */
     class Waiting(
         val peer: BridgePeer,
         val request: PortalRequest,
         val printFile: File? = null,
         val shortcutPlan: LinuxShortcuts.Plan? = null,
+        val screen: Bitmap? = null,
     )
 
     override val service = Portal.SERVICE
@@ -82,6 +83,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.Screenshot::class to { peer, request, _ ->
             worker.execute { saveScreenshot(peer, request as PortalRequest.Screenshot) }
         },
+        PortalRequest.PickColor::class to { peer, request, _ -> worker.execute { pickColor(peer, request) } },
         PortalRequest.Inhibit::class to { peer, request, _ -> inhibit(peer, request as PortalRequest.Inhibit) },
         PortalRequest.Uninhibit::class to { peer, request, _ -> wakeLocks.remove(peer to request.id)?.release() },
         PortalRequest.ScreenCastStart::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
@@ -123,6 +125,11 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.ShortcutsBind::class to { entry ->
             answerShortcuts(entry.peer, entry.request.id, entry.shortcutPlan?.known.orEmpty())
         },
+    )
+
+    // The member of portal.response that a request's picked value goes in (onPicked).
+    private val pickKeys: Map<KClass<out PortalRequest>, String> = mapOf(
+        PortalRequest.PickColor::class to "color",
     )
 
     // Paths of what the picker gave, per request kind; an empty list when none is in the shared home.
@@ -177,10 +184,20 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         }
     }
 
+    /** PortalActivity: what the person picked (a color, a choice), or null when nothing was. */
+    fun onPicked(token: String, value: String?) {
+        val entry = waiting.remove(token) ?: return
+        entry.screen?.recycle()
+        val key = pickKeys[entry.request::class]
+        if (value == null || key == null) return answer(entry, Portal.RESPONSE_CANCELLED)
+        entry.peer.send(PortalReplies.picked(entry.request.id, key, value))
+    }
+
     /** PortalActivity: the person's answer to a question, or how a print request ended. */
     fun onAnswered(token: String, isDone: Boolean) {
         val entry = waiting.remove(token) ?: return
         entry.printFile?.delete()
+        entry.screen?.recycle()
         grants[entry.request::class]?.takeIf { isDone }?.let { return it(entry) }
         refusals[entry.request::class]?.takeIf { !isDone }?.let { return it(entry) }
         answer(entry, responseOf(isDone, Portal.RESPONSE_CANCELLED))
@@ -322,6 +339,16 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         }.getOrNull() == true
         val paths = listOfNotNull(created?.second?.takeIf { isSaved })
         peer.send(PortalReplies.response(request.id, responseOf(isSaved, Portal.RESPONSE_FAILED), paths))
+    }
+
+    // The display as it is now, frozen: the person taps the pixel on it (PortalActivity).
+    private fun pickColor(peer: BridgePeer, request: PortalRequest) {
+        val screen = captureScreen()
+        if (screen == null) {
+            toast(R.string.portal_pick_color_failed)
+            return peer.send(PortalReplies.response(request.id, Portal.RESPONSE_FAILED))
+        }
+        waitFor(Waiting(peer, request, screen = screen))
     }
 
     private fun captureScreen(): Bitmap? = runCatching {

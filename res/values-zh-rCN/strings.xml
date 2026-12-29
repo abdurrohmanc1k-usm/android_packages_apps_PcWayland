@@ -66,4 +66,6 @@
     <string name="remote_active">%1$s 可以在 Linux 窗口中输入</string>
     <string name="remote_active_text">点按“停止”即可结束。</string>
     <string name="remote_stop">停止</string>
+    <string name="portal_pick_color_failed">无法选取颜色。请重试。</string>
+    <string name="portal_pick_color_hint">点按要选取的颜色。</string>
 </resources>

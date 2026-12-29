@@ -2,9 +2,11 @@ package org.lineageos.pcwayland
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -14,8 +16,13 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
+import android.widget.ImageView
+import android.widget.Toast
+import org.lineageos.pcwayland.core.PortalColors
 import org.lineageos.pcwayland.core.PortalRequest
 import java.io.File
 import java.io.FileOutputStream
@@ -24,13 +31,13 @@ import kotlin.reflect.KClass
 /**
  * What a Linux app asked through the portal and the person answers in Android ([LinuxPortal]): the document
  * picker (open files or a folder, save a file), a permission question, sharing the screen, global shortcuts, typing
- * into Linux windows, or Android's print dialog for a PDF. No window of its own; it ends once answered.
+ * into Linux windows, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
  */
 class PortalActivity : Activity() {
     private val portal get() = (application as WaylandApp).portal
     private val token get() = intent.getStringExtra(EXTRA_TOKEN).orEmpty()
     private var isAnswered = false
-    private var question: AlertDialog? = null // an overlay: it goes with this activity by hand
+    private var question: Dialog? = null // an overlay: it goes with this activity by hand
 
     private val starters: Map<KClass<out PortalRequest>, (LinuxPortal.Waiting) -> Unit> = mapOf(
         PortalRequest.OpenFiles::class to { pick(openIntentOf(it.request as PortalRequest.OpenFiles)) },
@@ -39,6 +46,7 @@ class PortalActivity : Activity() {
         PortalRequest.ScreenCastStart::class to ::askToShare,
         PortalRequest.ShortcutsBind::class to ::askForShortcuts,
         PortalRequest.RemoteStart::class to ::askToType,
+        PortalRequest.PickColor::class to ::pickColor,
         PortalRequest.Print::class to { print(it.request as PortalRequest.Print, it.printFile) },
     )
 
@@ -153,6 +161,36 @@ class PortalActivity : Activity() {
             .setNegativeButton(R.string.portal_access_deny) { _, _ -> answer(false) }
             .setOnDismissListener { finish() }
             .showOnTop()
+    }
+
+    // The display as it was when the app asked, over everything: a tap on it picks that pixel. Back cancels.
+    private fun pickColor(waiting: LinuxPortal.Waiting) {
+        val screen = waiting.screen ?: return finish()
+        val picture = ImageView(this).apply {
+            setImageBitmap(screen)
+            scaleType = ImageView.ScaleType.FIT_XY
+            setOnTouchListener { view, event -> onPictureTouched(view, event, screen) }
+        }
+        question = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
+            setContentView(picture)
+            window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            window?.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            setOnDismissListener { finish() }
+            show()
+        }
+        Toast.makeText(this, R.string.portal_pick_color_hint, Toast.LENGTH_SHORT).show()
+    }
+
+    // The tap's place on the view, scaled to the picture's pixels; lifting the finger (or the button) picks.
+    private fun onPictureTouched(view: View, event: MotionEvent, screen: Bitmap): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_UP) return true
+        val x = (event.x * screen.width / view.width).toInt().coerceIn(0, screen.width - 1)
+        val y = (event.y * screen.height / view.height).toInt().coerceIn(0, screen.height - 1)
+        val color = PortalColors.hexOf(screen.getPixel(x, y))
+        question?.dismiss()
+        isAnswered = true
+        portal.onPicked(token, color)
+        return true
     }
 
     // Outside Flatpak the app id is usually empty: the container names where the app runs.

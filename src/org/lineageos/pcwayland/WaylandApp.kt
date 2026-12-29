@@ -19,6 +19,9 @@ class WaylandApp : Application() {
     /** The containers' screen readers: Orca's key grabs and TalkBack (another service of the bridge). */
     val a11y by lazy { LinuxA11y(this) }
 
+    /** The containers' media players, as MediaSessions (another service of the bridge). */
+    val mpris by lazy { LinuxMpris(this) }
+
     /** The containers' xdg-desktop-portal backend (another service of the bridge). */
     val portal by lazy { LinuxPortal(this) }
 

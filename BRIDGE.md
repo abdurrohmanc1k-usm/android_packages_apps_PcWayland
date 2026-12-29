@@ -216,6 +216,47 @@ struct Message {
 Android ends the cast by shutting the socket down (the notification's Stop, `portal.screencast_stop`, the end of
 the bridge connection); pc-screencast then ends, and pc-portal tells the app that the session closed.
 
+## Service `mpris`
+
+`x11/pc-mpris`, a client of the session bus's `org.mpris.MediaPlayer2.*` players (`src/LinuxMpris.kt`,
+`core/Mpris.kt`), shows each player as a MediaSession in Android's media controls. Players are told by their bus
+name (`id`), unique in the container.
+
+On hello, Android releases every session it holds for the container, and pc-mpris sends each player again. When
+the connection ends, Android releases them all.
+
+### Client to Android: `mpris.player`
+
+The player's whole state, sent again when anything of it changes (and its position with it).
+
+```json
+{"type":"mpris.player","id":"org.mpris.MediaPlayer2.vlc","identity":"VLC media player","desktop_entry":"vlc",
+ "title":"Song","artist":"Ana, Bia","album":"Album","status":"Playing","length_ms":200000,"position_ms":5000,
+ "rate_milli":1000,"can_play":true,"can_pause":true,"can_next":true,"can_previous":false,"can_seek":true,
+ "art":{"format":"png","fd":0},"fds":1}
+```
+
+- `status`: `Playing`, `Paused` or `Stopped` (`PlaybackStatus`). `length_ms` is 0 when unknown. `rate_milli` is the
+  speed times 1000. The `can_*` members are the player's `CanPlay`, `CanPause`, `CanGoNext`, `CanGoPrevious`,
+  `CanSeek`. Android takes `position_ms` as read at the moment of the line and runs it forward at the speed while
+  `Playing`.
+- `art`: absent when the cover is the one Android already has; `null` when there is none (or it could not be read);
+  else the picture, as the notifications' `image`: `format` `png` (any picture BitmapFactory reads) and the `fd` of a
+  memfd with the bytes (at most 8 MiB). Only `file://` covers are read.
+
+### Client to Android: `mpris.gone`
+
+`{"type":"mpris.gone","id":"org.mpris.MediaPlayer2.vlc"}`: the player left the bus. Android releases its session.
+
+### Android to client: `mpris.control`
+
+`{"type":"mpris.control","id":"org.mpris.MediaPlayer2.vlc","action":"seek","position_ms":42000}`
+
+- `action`: `play`, `pause`, `next`, `previous`, `stop` or `seek` (`position_ms`, absolute). pc-mpris calls the
+  player's `Play`, `Pause`, `Next`, `Previous`, `Stop` and `SetPosition` (`Seek` by the distance when the player
+  gave no track id). An unknown player or action is ignored.
+- Android sends `pause` to every playing player when the audio output becomes noisy (headphones unplugged).
+
 ## Service `a11y`
 
 `x11/pc-a11y`, the session bus's `org.freedesktop.a11y.Manager` (`/org/freedesktop/a11y/Manager`, interface

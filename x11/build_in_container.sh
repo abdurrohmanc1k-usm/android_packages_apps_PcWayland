@@ -12,7 +12,7 @@ dnf -y -q builddep xorg-x11-server-Xwayland >/dev/null
 dnf -y -q install xwayland-satellite xkbcomp xkeyboard-config dbus-daemon >/dev/null
 # Mesa for Xwayland's glamor (GPU drawing, DRI3, GLX): EGL through glvnd, GBM and every Gallium driver.
 dnf -y -q install mesa-dri-drivers mesa-libEGL mesa-libgbm libglvnd-egl >/dev/null
-# pc-tray (sd-bus and a Wayland client), pc-tray-x11 (xcb), pc-notifications and pc-portal (sd-bus).
+# pc-tray (sd-bus and a Wayland client), pc-tray-x11 (xcb), pc-notifications, pc-mpris and pc-portal (sd-bus).
 dnf -y -q install gcc-c++ make pkgconf-pkg-config systemd-devel wayland-devel libxcb-devel >/dev/null
 # pc-screencast (a PipeWire client): libpipewire, its client modules, SPA's plugins and client.conf.
 dnf -y -q install pipewire-devel pipewire-libs >/dev/null
@@ -52,7 +52,7 @@ EOF
 # The tray, the notifications and the portal of every container session. /src is read-only: it builds in /build.
 # pc-screencast goes in apart, behind its launcher (build_screencast).
 build_tray() {
-	for program in pc-tray pc-tray-x11 pc-notifications pc-portal pc-a11y; do
+	for program in pc-tray pc-tray-x11 pc-notifications pc-portal pc-a11y pc-mpris; do
 		make -C "/src/$program" PROTOCOL_DIR=/protocol OUT="/build/$program"
 		install -D -m 755 "/build/$program/$program" "$OUT/bin/$program"
 	done

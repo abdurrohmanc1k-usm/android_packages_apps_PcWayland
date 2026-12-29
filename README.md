@@ -686,6 +686,28 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   the app can raise the window it means; a dismissal closes it in the container. Another connection of the
   container, or its end, clears what the last one showed: the server sends what is still open again.
 
+### Media players
+
+```
+ container: player ──D-Bus──► pc-mpris ──bridge──► LinuxBridgeService ──► LinuxMpris ──► MediaSession (one per player)
+            org.mpris.MediaPlayer2.*   "mpris"                              ◄── Play, Pause, Next, Previous, Stop, Seek
+```
+
+- **pc-mpris** (`x11/pc-mpris`, in the X11 bundle; pc-containerd starts it with the session, piece `mpris`) watches
+  the session bus for `org.mpris.MediaPlayer2.*` (VLC, Spotify, Rhythmbox, Firefox, mpv...), reads each player's
+  `Identity`, `DesktopEntry`, `PlaybackStatus`, `Metadata` (title, artist, album, length, track id, cover),
+  `Position`, `Rate` and `CanPlay`, `CanPause`, `CanGoNext`, `CanGoPrevious`, `CanSeek`, follows `PropertiesChanged`
+  and `Seeked`, and sends the state over the bridge (service `mpris`, BRIDGE.md). The cover (`mpris:artUrl`) is read
+  here and sent as a memfd, because Android cannot read the container's files.
+- **LinuxMpris** keeps one `MediaSession` per player (title, artist, album, cover, playback state, position and
+  speed, and the actions the player allows), so each shows in Android's media controls, on the lock screen and
+  answers headset and Bluetooth buttons. Play, Pause, Next, Previous, Stop and Seek go back to pc-mpris, which calls
+  them on the player (`SetPosition`, or `Seek` for a player without a track id). A player that leaves the bus, or the
+  end of the connection, releases its session.
+- Unplugging the headphones (`ACTION_AUDIO_BECOMING_NOISY`) pauses every player that is playing.
+- No audio focus is requested: the containers' sound reaches Android as one stream (`AudioOut`) that holds no
+  focus for any app, so a player taking it here would silence other apps for sound it does not make.
+
 ### Portals
 
 ```
@@ -827,7 +849,7 @@ The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for 
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
 | `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
 | `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastStopReceiver`, `IconBitmaps` |
-| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
+| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-mpris`, its media players for Android's media controls, `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
 
 ## Tests
 
@@ -944,6 +966,10 @@ Clean places to add them:
   NV12 and P010 buffers from VA-API (Chrome, mpv) and their colors,
   SurfaceFlinger and HWC with imported buffers, pointer capture, the caption close flow, keyboard layouts,
   X11 apps through xwayland-satellite, the audio FIFO and its latency, the system tray.
+- Media players: covers only from `file://` URLs (a player that gives an `https` cover, as Spotify's, shows none);
+  a player is one session, so its tracklist, playlists and volume are not shown; a player that does not answer on
+  the bus holds pc-mpris for up to 1.5 s per call. Needs a device to validate: the session's card in Android's media
+  controls.
 - Tray icons keep the app's own colors, so one made for a light panel may be hard to see on a dark bar.
   Menu icons and keyboard shortcuts are not shown.
 - The menu of an XEmbed icon is the app's own X11 window: it opens over the app's window or the X11 window

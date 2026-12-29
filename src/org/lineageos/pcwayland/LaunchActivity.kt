@@ -19,7 +19,8 @@ import org.lineageos.pcwayland.core.VpnNetwork
 
 /**
  * What a Linux app's launcher entry opens: asks pc-containerd to run the app and goes away. The app's
- * window then comes back from the compositor as its own WindowActivity. Through the LaunchAction alias
+ * window then comes back from the compositor as its own WindowActivity; until it does, [LaunchNotice] shows
+ * that the app is opening. Through the LaunchAction alias
  * (only launchers may start it), Launcher3's jump list opens one of the app's actions.
  */
 class LaunchActivity : Activity() {
@@ -75,6 +76,9 @@ class LaunchActivity : Activity() {
             val commands = DesktopExec.commandsOf(shortcut.app, actionId, files)
             if (commands.isEmpty()) return toast(context, context.getString(R.string.launch_failed, shortcut.label))
             if (shortcut.app.isTerminal) return commands.forEach { openInTerminal(context, shortcut, it, displayId) }
+            // Files and actions are different requests from the one still opening; a desktop file that allows several copies too.
+            val isRepeatable = shortcut.app.isMultiWindow || files.isNotEmpty() || actionId != null
+            if (!LaunchNotice.begin(context, shortcut, isRepeatable)) return
             displayId?.let { (context.applicationContext as WaylandApp).windows.expectLaunchOn(shortcut.id, it) }
             Thread { commands.forEach { run(context, shortcut, it) } }.start()
         }
@@ -87,10 +91,15 @@ class LaunchActivity : Activity() {
                 askNetworkPolicy(context)
                 // The network first: the container may be stopped, or running on an older network. The VPN goes
                 // along so the app follows it like one started from the Terminal (the container's own setting).
+                val isStopped = (client.containers() as? DaemonResult.Ok)?.value
+                    ?.firstOrNull { it.name == shortcut.app.container }?.isRunning == false
+                if (isStopped) LaunchNotice.showStarting(context, shortcut)
                 client.start(shortcut.app.container, findDnsServers(context), findVpnNetwork(context))
+                if (isStopped) LaunchNotice.showOpening(context, shortcut)
                 client.exec(shortcut.app.container, argv, Launch.environment(), shortcut.app.workDir)
             }
             if (result is DaemonResult.Ok) return
+            LaunchNotice.cancel(context, shortcut.id)
             val message = when {
                 result == null && !app.ensureCompositor() -> context.getString(R.string.windows_unavailable)
                 result == null -> context.getString(R.string.daemon_unreachable)

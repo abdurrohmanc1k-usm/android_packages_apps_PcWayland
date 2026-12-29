@@ -370,6 +370,14 @@ another network, keeps working on a hotspot or a new Wi-Fi. The same request car
 containers' "follow the VPN" switch in Terminal says so, as for an app started from a Terminal shell. It also starts PcTerminal's `NetworkPolicyService` (exported behind the
 signature permission `RUN`), which keeps applying VPN changes while the containers run.
 
+**Opening progress.** A click does not leave the person guessing: `LaunchNotice` shows a silent notification
+"Opening <app>..." with the app's icon from the click until the app's first window maps (matched by its
+app_id like the window's icon, `LaunchProgress`), or for 60 seconds at most. "Starting Linux..." replaces it
+while the container comes up. A second click on an app that is still opening starts nothing, unless its desktop
+file says `SingleMainWindow=false` (the daemon's `multi_window`), or the launch carries files or an action.
+pc-containerd sends no exit status for an `exec` yet, so an app that dies before it maps is not reported
+("<app> closed while opening" needs that message, see PcTerminal's `PROTOCOL.md`).
+
 **Terminal apps.** An entry with `Terminal=true` (htop, vim, mc) is listed too and opens in a new Terminal tab:
 `LaunchActivity` starts PcTerminal's `RunActivity` (signature permission `org.lineageos.pcterminal.permission.RUN`)
 with the container, the argv and the folder; the tab closes when the program ends.
@@ -387,6 +395,22 @@ user, `FLATPAK_USER_DIR`), with `DEBIAN_FRONTEND=noninteractive`. The notificati
 manager's last line while it works; a pty gives no exit status, so success is the package no longer owning
 the entry. The launcher is refreshed at once. Entries of the home (`source` `"user"`: Wine, hand-made) have
 no package and offer no Uninstall.
+
+### Installing packages
+
+A .deb, .rpm, .flatpakref or .AppImage opened from Android (Files, Chrome's downloads) offers "Install with
+Linux": `InstallActivity` takes `application/vnd.debian.binary-package`, `application/x-rpm`,
+`application/x-redhat-package-manager`, `application/vnd.flatpak.ref` and `application/vnd.appimage`, and files by
+extension for senders that give a generic type. It asks which container when there are several, puts the file
+where the container reads it (`FileBridge`, as Open with) and reads the package in the container with a pty
+(`core/LinuxInstall.kt`): `dpkg-deb -f` (needs `apt-get`), `rpm -qp` (then `dnf`, else `zypper`), the `Name=` of
+the .flatpakref (needs `flatpak`). A container whose distro cannot install the file says so. After a confirmation
+naming the package and the container, `Installer` runs, as root, `apt-get install -y`, `dnf install -y`,
+`zypper --non-interactive --no-gpg-checks install` or `flatpak install -y --noninteractive --system`, with
+`DEBIAN_FRONTEND=noninteractive` and the current name servers, and shows the manager's last line in a
+notification. The exit status is printed by a wrapper (`PCEXIT`), so the notification says whether it worked and
+the launcher is refreshed. An AppImage is copied to `~/Applications` of the container's user, made executable
+(`chmod +x`), and a desktop entry `appimage-<file>.desktop` is written to `~/.local/share/applications`.
 
 ### Open with Linux apps
 
@@ -895,6 +919,9 @@ Clean places to add them:
 ## Limits
 
 - Launcher: 600 Linux apps at most (40 holder activities times ShortcutManager's limit); 8 actions per app.
+- Opening and installing: an app that dies before its window maps is not reported until pc-containerd sends an exit
+  status; the opening notification just ends after 60 seconds. "Install with Linux" takes .deb, .rpm, .flatpakref and
+  .AppImage only; a .rpm and a .deb need `dnf`/`zypper` and `apt-get` in the container, no update checks yet.
 - Open with: Android's chooser shows one "Linux app" entry per type (a list then asks which app); a copied
   file goes back to Android only where the Linux app saves it. Subclasses of MIME types are not followed,
   except plain text for any text type.

@@ -394,6 +394,43 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.PcWayland.Invisible" />
 
+        <!-- "Install with Linux" for a .deb, .rpm, .flatpakref or .AppImage opened from Android (README, "Installing
+             packages"): by MIME type, and by the file's extension for senders that give a generic type. -->
+        <activity
+            android:name=".InstallActivity"
+            android:label="@string/install_label"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|colorMode|touchscreen"
+            android:theme="@style/Theme.PcWayland.Invisible">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/vnd.debian.binary-package" />
+                <data android:mimeType="application/x-debian-package" />
+                <data android:mimeType="application/x-rpm" />
+                <data android:mimeType="application/x-redhat-package-manager" />
+                <data android:mimeType="application/vnd.flatpak.ref" />
+                <data android:mimeType="application/vnd.appimage" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.deb" />
+                <data android:pathPattern=".*\\.rpm" />
+                <data android:pathPattern=".*\\.flatpakref" />
+                <data android:pathPattern=".*\\.AppImage" />
+                <data android:pathPattern=".*\\.appimage" />
+            </intent-filter>
+        </activity>
+
         <!-- Opens an Android file with a Linux app (README, "Open with Linux apps"). Files names the app
              (EXTRA_SHORTCUT); Android's chooser reaches it through the aliases below. Never recreated on a
              configuration change, as LaunchActivity. -->

@@ -38,6 +38,7 @@ object CatalogJson {
                 "flatpak" to app.flatpak,
                 "user" to app.user,
                 "own_home" to app.isOwnHome,
+                "multi_window" to app.isMultiWindow,
             ),
         )
     }
@@ -69,6 +70,7 @@ object CatalogJson {
             flatpak = entry["flatpak"] as? String,
             user = entry["user"] as? String ?: "",
             isOwnHome = entry["own_home"] == true,
+            isMultiWindow = entry["multi_window"] == true,
         )
         return AppShortcut(id, label, app)
     }

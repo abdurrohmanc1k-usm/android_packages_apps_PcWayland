@@ -45,13 +45,19 @@ class CompositorService : Service() {
     private val displays by lazy { DisplaySync(this) }
     private val titleBars by lazy { TitleBarSync(this, main) }
     private val openRequests by lazy { OpenRequests(this, OpenRequest.fifoPath(SOCKET_ROOT, userId())) }
-    private val bridge by lazy { LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y, app.mpris)) }
+    private val bridge by lazy {
+        LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y, app.mpris)) {
+            wakeAppWatch()
+        }
+    }
+    private val syncRunnable = Runnable { syncShortcuts() }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        appWatchWaker = { shortcutHandler.removeCallbacks(syncRunnable); shortcutHandler.post(syncRunnable) }
         tryStart()
-        shortcutHandler.post(::syncShortcuts)
+        shortcutHandler.post(syncRunnable)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -67,6 +73,7 @@ class CompositorService : Service() {
 
     override fun onDestroy() {
         instance = null
+        appWatchWaker = null
         main.removeCallbacksAndMessages(null)
         shortcutHandler.removeCallbacksAndMessages(null)
         shortcutThread.quitSafely()
@@ -120,9 +127,10 @@ class CompositorService : Service() {
         bridge.start()
     }
 
-    // On the shortcut thread: the next look is scheduled after this one ends, so looks never overlap.
+    // On the shortcut thread: the next look is scheduled after this one ends, so looks never overlap. While no
+    // container runs there is none until wakeAppWatch.
     private fun syncShortcuts() {
-        shortcutHandler.postDelayed(::syncShortcuts, shortcutSync.poll())
+        shortcutSync.poll()?.let { shortcutHandler.postDelayed(syncRunnable, it) }
     }
 
     companion object {
@@ -143,6 +151,17 @@ class CompositorService : Service() {
         var isServing = false
             private set
 
+        @Volatile
+        private var appWatchWaker: (() -> Unit)? = null
+
+        /**
+         * A container may have started (a session said hello on the bridge, or a launch started one): the launcher's
+         * Linux apps are looked at now and followed while a container runs.
+         */
+        fun wakeAppWatch() {
+            appWatchWaker?.invoke()
+        }
+
         fun userId() = Process.myUid() / 100_000
 
         /** HSUM's user 0 is the login screen: nobody runs Linux apps there. */
@@ -157,15 +176,20 @@ class CompositorService : Service() {
             val density = ClientDensity.of(context.resources.displayMetrics.density)
             val error = NativeCompositor.nativeStart(
                 SOCKET_ROOT, userId(), density, metrics.width(), metrics.height(),
-                ((display?.refreshRate ?: 60f) * 1000).toInt(), "", readRepeatRate(context),
-                Settings.Secure.getInt(context.contentResolver, KEY_REPEAT_TIMEOUT, ViewConfiguration.getKeyRepeatTimeout()),
+                ((display?.refreshRate ?: 60f) * 1000).toInt(), "", readRepeatRate(context), readRepeatDelay(context),
             )
             if (error != null) Log.w(TAG, "compositor: $error")
             isServing = error == null
             return isServing
         }
 
-        // Android's keyboard repeat (Settings > Keyboard), read when the compositor starts.
+        /** Android's keyboard repeat changed (SettingsSync): the clients hear the new rate and delay at once. */
+        fun applyKeyRepeat(context: Context) {
+            if (!isServing) return
+            NativeCompositor.nativeSetKeyRepeat(readRepeatRate(context), readRepeatDelay(context))
+        }
+
+        // Android's keyboard repeat (Settings > Keyboard): when the compositor starts, and on every change.
         private fun readRepeatRate(context: Context): Int {
             val resolver = context.contentResolver
             return AndroidSettings.keyRepeatRateOf(
@@ -174,9 +198,15 @@ class CompositorService : Service() {
             )
         }
 
+        private fun readRepeatDelay(context: Context): Int =
+            Settings.Secure.getInt(context.contentResolver, KEY_REPEAT_TIMEOUT, ViewConfiguration.getKeyRepeatTimeout())
+
         /** Settings.Secure's names (hidden). */
         private const val KEY_REPEAT_ENABLED = "key_repeat_enabled"
         private const val KEY_REPEAT_TIMEOUT = "key_repeat_timeout"
         private const val KEY_REPEAT_DELAY = "key_repeat_delay"
+
+        /** What SettingsSync watches to call [applyKeyRepeat]. */
+        val KEY_REPEAT_SETTINGS = listOf(KEY_REPEAT_ENABLED, KEY_REPEAT_TIMEOUT, KEY_REPEAT_DELAY)
     }
 }

@@ -1,11 +1,13 @@
 package org.lineageos.pcwayland.core
 
 /**
- * Keeps the launcher's Linux apps in step with the containers. pc-containerd has no change signal, so
- * the app looks again every few seconds while a container runs (apps are installed or removed only
- * then) and rarely otherwise. A stopped container is read once more after it stops, then remembered.
+ * Keeps the launcher's Linux apps in step with the containers. pc-containerd has no change signal (PROTOCOL.md has
+ * no event for desktop files), so the app looks again every few seconds while a container runs (apps are installed
+ * or removed only then) and not at all while none runs: the next look waits for a container to start (a session
+ * saying hello on the bridge, or a launch). A stopped container is read once more after it stops, then remembered.
+ * While pc-containerd cannot be reached it is asked again every [unreachablePollMs].
  */
-class AppWatch(private val runningPollMs: Long = 5_000, private val idlePollMs: Long = 30_000) {
+class AppWatch(private val runningPollMs: Long = 5_000, private val unreachablePollMs: Long = 30_000) {
     private class Snapshot(val apps: List<LinuxApp>, val wasRunning: Boolean)
 
     private val snapshots = mutableMapOf<String, Snapshot>()
@@ -37,9 +39,15 @@ class AppWatch(private val runningPollMs: Long = 5_000, private val idlePollMs: 
         return apps
     }
 
-    /** [containers] is null when pc-containerd could not be reached. */
-    fun nextDelayMs(containers: List<LinuxContainer>?): Long =
-        if (containers.orEmpty().any { it.isRunning }) runningPollMs else idlePollMs
+    /**
+     * The delay before the next look, or null when no container runs: nothing can change then. [containers] is null
+     * when pc-containerd could not be reached.
+     */
+    fun nextDelayMs(containers: List<LinuxContainer>?): Long? = when {
+        containers == null -> unreachablePollMs
+        containers.any { it.isRunning } -> runningPollMs
+        else -> null
+    }
 
     private fun needsRead(container: LinuxContainer): Boolean {
         val snapshot = snapshots[container.name] ?: return true

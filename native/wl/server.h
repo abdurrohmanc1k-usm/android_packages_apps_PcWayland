@@ -107,6 +107,8 @@ public:
     // Ending the client's process is pc-containerd's work (Kotlin asks it first).
     void forceCloseWindow(WindowId id);
     void setDensity(double density);
+    // Keys per second (0: no repeat) and the delay before the first repeat: sent to every keyboard at once.
+    void setKeyRepeat(int32_t rate, int32_t delayMs);
     // The displays: one wl_output each, with its own scale, size, refresh rate and place. Windows start on the
     // primary one and move when Android's window does.
     void setDisplay(const DisplayInfo& info);

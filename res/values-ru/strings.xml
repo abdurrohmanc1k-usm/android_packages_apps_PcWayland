@@ -36,6 +36,13 @@
     <string name="launch_channel">Запуск приложений Linux</string>
     <string name="launch_opening">Открывается %1$s…</string>
     <string name="launch_starting_linux">Запуск Linux…</string>
+    <string name="launch_error_channel">Приложения Linux, закрывшиеся при открытии</string>
+    <string name="launch_closed">%1$s закрылось при открытии</string>
+    <string name="launch_closed_status">Завершилось с кодом %1$d.</string>
+    <string name="launch_closed_signal">Остановлено сигналом %1$d.</string>
+    <string name="launch_details">Подробнее</string>
+    <string name="launch_copy">Копировать</string>
+    <string name="launch_close">Закрыть</string>
     <string name="install_label">Установить в Linux</string>
     <string name="install_title">Установить %1$s?</string>
     <string name="install_message">%1$s будет установлен в контейнер %2$s.</string>

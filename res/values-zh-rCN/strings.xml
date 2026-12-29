@@ -36,6 +36,13 @@
     <string name="launch_channel">打开 Linux 应用</string>
     <string name="launch_opening">正在打开 %1$s…</string>
     <string name="launch_starting_linux">正在启动 Linux…</string>
+    <string name="launch_error_channel">打开时关闭的 Linux 应用</string>
+    <string name="launch_closed">%1$s 在打开时关闭了</string>
+    <string name="launch_closed_status">退出代码为 %1$d。</string>
+    <string name="launch_closed_signal">被信号 %1$d 终止。</string>
+    <string name="launch_details">详细信息</string>
+    <string name="launch_copy">复制</string>
+    <string name="launch_close">关闭</string>
     <string name="install_label">用 Linux 安装</string>
     <string name="install_title">要安装 %1$s 吗？</string>
     <string name="install_message">这将在容器 %2$s 中安装 %1$s。</string>

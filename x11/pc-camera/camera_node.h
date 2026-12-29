@@ -6,6 +6,7 @@
 #pragma once
 
 #include <pipewire/pipewire.h>
+#include <spa/param/video/raw.h>
 #include <spa/pod/builder.h>
 
 #include <cstdint>

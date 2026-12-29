@@ -42,6 +42,7 @@ class PortalActivity : Activity() {
     private val starters: Map<KClass<out PortalRequest>, (LinuxPortal.Waiting) -> Unit> = mapOf(
         PortalRequest.OpenFiles::class to { pick(openIntentOf(it.request as PortalRequest.OpenFiles)) },
         PortalRequest.SaveFile::class to { pick(saveIntentOf(it.request as PortalRequest.SaveFile)) },
+        PortalRequest.SaveFiles::class to { pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) },
         PortalRequest.Access::class to { ask(it.request as PortalRequest.Access) },
         PortalRequest.ScreenCastStart::class to ::askToShare,
         PortalRequest.ShortcutsBind::class to ::askForShortcuts,

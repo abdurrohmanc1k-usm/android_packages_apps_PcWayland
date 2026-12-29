@@ -1,6 +1,7 @@
 // org.freedesktop.impl.portal.FileChooser: Android's document picker. Android answers with paths in the
 // shared home (/home/<user> is the person's storage; other documents are copied into it first), which go
-// back as file:// URIs.
+// back as file:// URIs. SaveFiles asks for a folder of the storage and Android makes the files in it, one per
+// name the app gave (an empty file each, as SaveFile; a name taken gets Android's own suffix).
 #include <cstdlib>
 
 #include "portal.h"
@@ -69,6 +70,24 @@ int writeUris(sd_bus_message* reply, const Fields& answer) {
     return appendStringsEntry(reply, "uris", uris);
 }
 
+// The names of SaveFiles' "files" (aay): each one a byte string with its NUL.
+int readFileNames(sd_bus_message* m, std::vector<std::string>& names) {
+    int r = sd_bus_message_enter_container(m, 'v', "aay");
+    if (r >= 0) r = sd_bus_message_enter_container(m, 'a', "ay");
+    if (r < 0) return r;
+    while ((r = sd_bus_message_at_end(m, false)) == 0) {
+        const void* bytes = nullptr;
+        size_t size = 0;
+        if ((r = sd_bus_message_read_array(m, 'y', &bytes, &size)) < 0) return r;
+        std::string name(static_cast<const char*>(bytes), size);
+        name.resize(name.find('\0') == std::string::npos ? name.size() : name.find('\0'));
+        if (!name.empty()) names.push_back(std::move(name));
+    }
+    if (r < 0) return r;
+    if ((r = sd_bus_message_exit_container(m)) < 0) return r;
+    return sd_bus_message_exit_container(m);
+}
+
 std::string home() {
     // Where Android's files are: PC_STORAGE (pc-containerd), the home when it is not set.
     const char* value = std::getenv("PC_STORAGE");
@@ -124,10 +143,27 @@ int onSaveFile(sd_bus_message* m, void* userdata, sd_bus_error*) {
     return portal.ask(m, call.handle, id, line, writeUris);
 }
 
+// One folder for all the files: Android makes each name in it and answers with their paths.
+int onSaveFiles(sd_bus_message* m, void* userdata, sd_bus_error*) {
+    auto& portal = *static_cast<Portal*>(userdata);
+    Call call;
+    std::vector<std::string> names;
+    int r = readCall(m, call);
+    if (r >= 0) r = readOptions(m, {{"files", [&](sd_bus_message* v) { return readFileNames(v, names); }}});
+    if (r < 0) return r;
+    if (names.empty()) return Portal::replyNow(m, kResponseFailed);
+    uint64_t id = portal.nextId();
+    JsonObject line;
+    line.text("type", "portal.save_files").number("id", int64_t(id)).text("home", home()).text("title", call.title);
+    line.raw("names", writeStringList(names));
+    return portal.ask(m, call.handle, id, line, writeUris);
+}
+
 const sd_bus_vtable kVtable[] = {
     SD_BUS_VTABLE_START(0),
     SD_BUS_METHOD("OpenFile", "osssa{sv}", "ua{sv}", onOpenFile, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("SaveFile", "osssa{sv}", "ua{sv}", onSaveFile, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("SaveFiles", "osssa{sv}", "ua{sv}", onSaveFiles, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_VTABLE_END,
 };
 

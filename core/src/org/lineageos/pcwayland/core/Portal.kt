@@ -79,6 +79,9 @@ sealed interface PortalRequest {
     data class SaveFile(override val id: Long, val home: String, val title: String, val name: String, val mimeType: String) :
         PortalRequest
 
+    /** Files named [names] to save in one folder of the storage, which the person picks; the picker's folder gets them made. */
+    data class SaveFiles(override val id: Long, val home: String, val title: String, val names: List<String>) : PortalRequest
+
     /** The screen, saved into the home's Pictures/Screenshots. */
     data class Screenshot(override val id: Long, val home: String) : PortalRequest
 
@@ -135,6 +138,7 @@ sealed interface PortalRequest {
 
     companion object {
         private const val MAX_TYPES = 32
+        private const val MAX_SAVE_FILES = 64
         private const val MAX_TEXT_CHARS = 1000
         private const val MAX_APP_ID_CHARS = 255
         private val HOME = Regex("/home/[a-z_][a-z0-9_.-]{0,31}|" + Regex.escape(OpenWith.ANDROID_STORAGE))
@@ -147,6 +151,10 @@ sealed interface PortalRequest {
             },
             "save_file" to { m, id ->
                 homeOf(m)?.let { SaveFile(id, it, titleOf(m), OpenWith.safeNameOf(m.string("name").orEmpty()), mimeOf(m)) }
+            },
+            "save_files" to { m, id ->
+                val names = stringsOf(m, "names").map(OpenWith::safeNameOf).take(MAX_SAVE_FILES)
+                homeOf(m)?.let { SaveFiles(id, it, titleOf(m), names) }?.takeIf { names.isNotEmpty() }
             },
             "screenshot" to { m, id -> homeOf(m)?.let { Screenshot(id, it) } },
             "pick_color" to { _, id -> PickColor(id) },

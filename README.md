@@ -712,7 +712,9 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   - **FileChooser**: `OpenFile` (files or a folder, the filters' mime types) and `SaveFile` open Android's
     document picker (`PortalActivity`). Files of the person's storage are already in the shared home; other
     documents (Drive, another app) are copied into `.cache/pc-wayland/open` first (`FileBridge`). A folder and a
-    saved file must be in the storage. The app gets `file://` URIs.
+    saved file must be in the storage. The app gets `file://` URIs. `SaveFiles` (an app that saves several files at once) opens the picker for
+    a folder of the storage and makes each name the app gave in it, all or none (a name taken gets Android's own
+    suffix); `current_folder` is not used.
   - **Settings**: `org.freedesktop.appearance`: `color-scheme` (Android's dark mode: 1, else 2), `accent-color`
     (`system_accent1_500`) and `contrast` (1 for Android's high contrast level), sent after hello and on every
     configuration or contrast change, and signalled with `SettingChanged`.
@@ -913,7 +915,7 @@ Clean places to add them:
   find the bundle's `capivaos-android.desktop` for http, https and mailto (`XDG_DATA_DIRS`); files of a type no
   Linux app takes reach Android only through the portal's `OpenURI` or `xdg-open`.
 - Portals: no window is told apart (`parent_window` is ignored): a screenshot is always the whole display, and
-  the picker and dialogs open as Android windows of their own. No `SaveFiles`,
+  the picker and dialogs open as Android windows of their own. No
   `Email`, `Account`, `Wallpaper` or `DynamicLauncher`.
 - ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
   picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and

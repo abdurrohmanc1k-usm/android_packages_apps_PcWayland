@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.system.Os
 import android.util.Log
+import android.webkit.MimeTypeMap
 import android.view.Display
 import android.view.WindowManagerGlobal
 import android.widget.Toast
@@ -78,6 +79,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     private val handlers: Map<KClass<out PortalRequest>, (BridgePeer, PortalRequest, List<FileDescriptor>) -> Unit> = mapOf(
         PortalRequest.OpenFiles::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.SaveFile::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
+        PortalRequest.SaveFiles::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.Access::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.Print::class to ::print,
         PortalRequest.Screenshot::class to { peer, request, _ ->
@@ -136,6 +138,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     private val pathReaders: Map<KClass<out PortalRequest>, (PortalRequest, List<Uri>) -> List<String>> = mapOf(
         PortalRequest.OpenFiles::class to { request, uris -> openedPathsOf(request as PortalRequest.OpenFiles, uris) },
         PortalRequest.SaveFile::class to { request, uris -> savedPathsOf(request as PortalRequest.SaveFile, uris) },
+        PortalRequest.SaveFiles::class to { request, uris -> savedFilesIn(request as PortalRequest.SaveFiles, uris) },
     )
 
     init {
@@ -293,6 +296,25 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
             }
         }
 
+    // The person picked a folder: each name is made in it (a name taken gets Android's suffix), and all or none, so
+    // the app never gets some of its files. A folder outside the storage is not one the Linux app can write to.
+    private fun savedFilesIn(request: PortalRequest.SaveFiles, uris: List<Uri>): List<String> {
+        val tree = uris.singleOrNull()?.takeIf { it.authority == STORAGE_AUTHORITY } ?: return emptyList()
+        val folder = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: return emptyList()
+        if (PortalFiles.containerPathOfDocument(folder, request.home) == null) return emptyList()
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, folder)
+        val made = request.names.mapNotNull { name ->
+            runCatching { DocumentsContract.createDocument(app.contentResolver, parent, typeOfName(name), name) }.getOrNull()
+        }
+        val paths = made.mapNotNull { storagePathOf(it, request.home, DocumentsContract::getDocumentId) }
+        if (paths.size == request.names.size) return paths
+        made.forEach { runCatching { DocumentsContract.deleteDocument(app.contentResolver, it) } }
+        return emptyList()
+    }
+
+    private fun typeOfName(name: String): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: BINARY_TYPE
+
     private fun storagePathOf(uri: Uri, home: String, idOf: (Uri) -> String): String? {
         if (uri.authority != STORAGE_AUTHORITY) return null
         return runCatching { idOf(uri) }.getOrNull()?.let { PortalFiles.containerPathOfDocument(it, home) }
@@ -390,6 +412,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
         const val PRINT_FOLDER = "print"
         const val PNG_TYPE = "image/png"
+        const val BINARY_TYPE = "application/octet-stream"
         const val PNG_QUALITY = 100
         const val TOKEN_BYTES = 16
         const val COPY_BUFFER = 64 * 1024

@@ -812,7 +812,9 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   - **FileChooser**: `OpenFile` (files or a folder, the filters' mime types) and `SaveFile` open Android's
     document picker (`PortalActivity`). Files of the person's storage are already in the shared home; other
     documents (Drive, another app) are copied into `.cache/pc-wayland/open` first (`FileBridge`). A folder and a
-    saved file must be in the storage. The app gets `file://` URIs.
+    saved file must be in the storage. The app gets `file://` URIs. `SaveFiles` (an app that saves several files at once) opens the picker for
+    a folder of the storage and makes each name the app gave in it, all or none (a name taken gets Android's own
+    suffix); `current_folder` is not used.
   - **Settings**: `org.freedesktop.appearance`: `color-scheme` (Android's dark mode: 1, else 2), `accent-color`
     (`system_accent1_500`) and `contrast` (1 for Android's high contrast level), sent after hello and on every
     configuration or contrast change, and signalled with `SettingChanged`.
@@ -825,8 +827,10 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     the same screen-bright wake lock as the portal's Inhibit; `UnInhibit(cookie)` releases it, only for the caller
     that took it. A caller that leaves the bus loses what it held (16 cookies each at most). `GetActive` says no.
     `org.gnome.SessionManager` is not served: owning that name would make apps think a GNOME session runs.
-  - **Screenshot**: a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`; secure
-    windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`.
+  - **Screenshot** (version 2): a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`;
+    secure windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`. `PickColor` (the
+    eyedropper of GIMP 3 and Inkscape) takes the same capture, freezes it over the desktop as an overlay of
+    `PortalActivity`, and the pixel the person taps (or clicks) goes back as the color; Back cancels.
   - **ScreenCast** (version 4): the whole screen as a PipeWire video source, for OBS's "Screen Capture
     (PipeWire)", browsers' screen sharing and video calls. `AvailableSourceTypes` is 1 (monitor) and
     `AvailableCursorModes` 1 (hidden: the pointer is not in the mirror). `Start` asks Android
@@ -872,9 +876,32 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   - The questions (Access, ScreenCast, GlobalShortcuts, RemoteDesktop) are application overlays over the desktop: `PortalActivity` itself is a
     transparent task outside the desk, and a Linux window opened at the same time (OBS's source properties) would
     cover it.
-  - **AppChooser**: without a dialog, the bundle's `capivaos-android.desktop` ("Android", `xdg-open`) when it is
-    offered or nothing is, else the first app offered. With that entry `OpenURI` opens links and files in Android
-    when no Linux app is the default, as `xdg-open` does.
+  - **Wallpaper**: `SetWallpaperURI` takes a `file://` picture (pc-portal opens it and sends it over the bridge, so a
+    document portal path works too; up to 64 MiB). Android shows it in a dialog and asks (the app's `show-preview` is
+    ignored: it always asks); on yes, `WallpaperManager.setBitmap` sets the Android wallpaper for the home screen, the
+    lock screen or both (`set-on`), the picture decoded no larger than twice the display.
+  - **Location**: xdg-desktop-portal has no backend interface for it: it asks GeoClue2 on the container's system bus,
+    and no GeoClue runs in a container, so pc-portal owns `org.freedesktop.GeoClue2` there (`system-bus.conf` lets it)
+    with the calls that portal makes: `Manager.GetClient`, the client's `DesktopId`, `RequestedAccuracyLevel`,
+    `DistanceThreshold` and `TimeThreshold`, `Start`, `Stop` and `LocationUpdated` with a `Location` object. `Start` asks
+    Android (`portal.location_start`): `LinuxLocation` listens to `LocationManager` on the provider the accuracy fits
+    (country and city: fused, network; neighborhood and up: fused, GPS, network) with the time and distance asked for,
+    and sends each fix (`portal.location`) until the client stops or its connection ends. Android's location permission
+    is asked when missing and location must be on in Settings; otherwise the client turns inactive (`Active`
+    false) and gets no fixes. The permission to share is the frontend's own question, as for any app.
+  - **Account**: `GetUserInformation` asks the person (the app's own reason is the dialog's text), then answers with
+    the container's login as `id`, the Android user's name (`UserManager.getUserName`, the login when it is empty) and,
+    when the user has one, the photo as a PNG at `~/.cache/pc-wayland/account/avatar.png`, made again every time.
+  - **Email**: `ComposeEmail` hands the draft (`addresses`, `cc`, `bcc`, `subject`, `body`, attachments) to Android's
+    chooser, as `ACTION_SENDTO` for a draft without files and `ACTION_SEND` or `ACTION_SEND_MULTIPLE` with them. The
+    attachments are copied into the cache (up to 4 files of 64 MiB; a draft with more is refused, never cut; one named
+    by its path keeps its name) and reach the mail app as `content://` URIs of `OpenProvider`. The app is told the
+    draft was handed over, never that it was sent. A body is cut at 24 KiB.
+  - **AppChooser**: Android shows the apps `OpenURI` offers, by the Name of their desktop files (in the session's
+    language), the last one chosen first; the person taps one, and Back cancels. The bundle's `capivaos-android.desktop`
+    ("Android", `xdg-open`) is one of them when it is offered, so a link or file can open in Android when no Linux
+    app is the default. With nothing offered, or when Android does not answer the bridge, the answer is that
+    entry, else the first app offered. `UpdateChoices` is ignored: the list is the one the dialog opened with.
 - **Secret** needs gnome-keyring in the distro (`dnf install gnome-keyring`): its keyring is created and
   unlocked through its own prompt the first time. Apps outside Flatpak use the keyring directly
   (`org.freedesktop.secrets`), not the portal.
@@ -1029,8 +1056,7 @@ Clean places to add them:
 - Portals: a screenshot is always the whole display (no single window). `parent_window` is honored for
   `wayland:<handle>` (a window exported with xdg-foreign): the picker and the questions open over that window's
   task. An X11 parent (`x11:<xid>`) is not supported: those dialogs open as Android windows of their own, as
-  when the app names no parent. No `PickColor`, `SaveFiles`,
-  `RemoteDesktop`, `GlobalShortcuts`, `Email`, `Account`, `Wallpaper`, `Background` or `DynamicLauncher`.
+  when the app names no parent. No `DynamicLauncher`, `Usb` or `InputCapture`.
 - ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
   picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and
   `restore_data` are ignored). Secure windows come out black. DmaBuf needs the consumer to import LINEAR buffers;

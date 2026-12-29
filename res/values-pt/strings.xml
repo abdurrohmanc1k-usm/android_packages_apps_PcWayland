@@ -84,4 +84,20 @@
     <string name="remote_active_text">Toque em Parar para encerrar.</string>
     <string name="remote_stop">Parar</string>
     <string name="compositor_channel">Apps Linux em execução</string>
+    <string name="portal_pick_color_failed">Não foi possível escolher a cor. Tente de novo.</string>
+    <string name="portal_pick_color_hint">Toque na cor que você quer.</string>
+    <string name="portal_choose_app">Abrir com</string>
+    <string name="portal_access_cancel">Cancelar</string>
+    <string name="portal_email_failed">Nenhum app de e-mail conseguiu abrir esta mensagem.</string>
+    <string name="account_title">Compartilhar seu nome e foto com %1$s?</string>
+    <string name="account_title_unknown">Compartilhar seu nome e foto com um app de %1$s?</string>
+    <string name="account_message">O app quer saber quem você é.</string>
+    <string name="account_share">Compartilhar</string>
+    <string name="portal_location_off">A localização está desativada. Ative nas Configurações.</string>
+    <string name="wallpaper_title">Definir como plano de fundo?</string>
+    <string name="wallpaper_message">Um app Linux oferece esta imagem para a tela inicial e a tela de bloqueio.</string>
+    <string name="wallpaper_message_home">Um app Linux oferece esta imagem para a tela inicial.</string>
+    <string name="wallpaper_message_lock">Um app Linux oferece esta imagem para a tela de bloqueio.</string>
+    <string name="wallpaper_set">Definir</string>
+    <string name="portal_wallpaper_failed">Não foi possível definir o plano de fundo.</string>
 </resources>

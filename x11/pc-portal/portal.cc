@@ -29,10 +29,11 @@ Portal::~Portal() {
 // pc-portal that has it already (D-Bus activation and the session racing) keeps it.
 int Portal::start() {
     using Adder = int (*)(Portal&);
-    static const Adder kInterfaces[] = {addAccess,     addAppChooser,   addBackground,    addFileChooser,
-                                        addGlobalShortcuts, addInhibit, addNotification, addPrint,
-                                        addRemoteDesktop, addScreenCast, addScreenSaver, addScreenshot,
-                                        addSettings};
+    static const Adder kInterfaces[] = {addAccess,      addAccount,    addAppChooser,      addBackground,
+                                        addEmail,       addFileChooser, addGeoclue,        addGlobalShortcuts,
+                                        addInhibit,     addNotification, addPrint,         addRemoteDesktop,
+                                        addScreenCast,  addScreenSaver, addScreenshot,     addSettings,
+                                        addWallpaper};
     for (Adder add : kInterfaces) {
         int r = add(*this);
         if (r < 0) return r;
@@ -71,17 +72,29 @@ int Portal::ask(sd_bus_message* call, const char* handle, uint64_t id, const Jso
                 int fd) {
     std::vector<int> fds;
     if (fd >= 0) fds.push_back(fd);
+    return askWithFiles(call, handle, id, line, std::move(writer), fds);
+}
+
+int Portal::askWithFiles(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line,
+                         ResultsWriter writer, const std::vector<int>& fds) {
     return send(call, handle, id, line, {nullptr, handle, std::move(writer), 0, nullptr}, fds);
 }
 
-int Portal::askThen(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line,
-                    AnswerHandler then) {
-    return send(call, handle, id, line, {nullptr, handle, nullptr, 0, std::move(then)}, {});
+int Portal::askThen(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line, AnswerHandler then,
+                    int fd) {
+    std::vector<int> fds;
+    if (fd >= 0) fds.push_back(fd);
+    return send(call, handle, id, line, {nullptr, handle, nullptr, 0, std::move(then)}, fds);
 }
 
 int Portal::send(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line, Pending pending,
                  const std::vector<int>& fds) {
-    if (!isAndroidReady() || !bridge_.send(line.line(), fds)) return replyNow(call, kResponseFailed);
+    if (!isAndroidReady() || !bridge_.send(line.line(), fds)) {
+        // An interface with its own reply (Wallpaper's is only the response) says it itself.
+        if (!pending.then) return replyNow(call, kResponseFailed);
+        pending.then(call, kResponseFailed, {});
+        return 1;
+    }
     pending.call = sd_bus_message_ref(call);
     pending.connection = bridge_.connection();
     pending_[id] = std::move(pending);
@@ -161,6 +174,16 @@ void Portal::failStale() {
 void Portal::keepBridge() {
     bridge_.keepConnected(helloLine());
     failStale();
+    for (const Keep& keep : keeps_) keep.keep();
+}
+
+int Portal::msUntilWork() const {
+    int ms = bridge_.msUntilRetry();
+    for (const Keep& keep : keeps_) {
+        int next = keep.msUntilNext();
+        if (next >= 0 && (ms < 0 || next < ms)) ms = next;
+    }
+    return ms;
 }
 
 std::vector<int> Portal::watchedFds() const {

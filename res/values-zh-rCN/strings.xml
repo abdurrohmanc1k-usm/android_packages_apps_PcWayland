@@ -84,4 +84,20 @@
     <string name="remote_active_text">点按“停止”即可结束。</string>
     <string name="remote_stop">停止</string>
     <string name="compositor_channel">Linux 应用正在运行</string>
+    <string name="portal_pick_color_failed">无法选取颜色。请重试。</string>
+    <string name="portal_pick_color_hint">点按要选取的颜色。</string>
+    <string name="portal_choose_app">打开方式</string>
+    <string name="portal_access_cancel">取消</string>
+    <string name="portal_email_failed">没有可打开此邮件的应用。</string>
+    <string name="account_title">与%1$s分享你的姓名和照片？</string>
+    <string name="account_title_unknown">与%1$s中的应用分享你的姓名和照片？</string>
+    <string name="account_message">该应用想知道你是谁。</string>
+    <string name="account_share">分享</string>
+    <string name="portal_location_off">位置信息已关闭。请在设置中开启。</string>
+    <string name="wallpaper_title">设为壁纸？</string>
+    <string name="wallpaper_message">某个 Linux 应用想将此图片用作主屏幕和锁屏壁纸。</string>
+    <string name="wallpaper_message_home">某个 Linux 应用想将此图片用作主屏幕壁纸。</string>
+    <string name="wallpaper_message_lock">某个 Linux 应用想将此图片用作锁屏壁纸。</string>
+    <string name="wallpaper_set">设置</string>
+    <string name="portal_wallpaper_failed">无法设置壁纸。</string>
 </resources>

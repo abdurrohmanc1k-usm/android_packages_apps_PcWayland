@@ -32,6 +32,13 @@
     <!-- The name servers a launcher entry hands pc-containerd when it starts a container (NetworkInfo). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- The containers' location (LinuxLocation): Android's fixes for a Linux app that asks the Location portal. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- A Linux app's wallpaper, once the person agrees (LinuxPortal). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- CompositorService runs in the foreground (specialUse): without it Android kills it under memory
          pressure and every Linux window closes. -->

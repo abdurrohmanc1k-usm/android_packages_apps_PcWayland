@@ -32,7 +32,7 @@ the files it received, in order, and closes them once the line is handled. A mem
 gives its index among the line's fds (`"fd":0`). Files are read with `pread` from offset 0 (a memfd shares
 its offset with the sender). More than 16 files received without lines to take them closes the connection.
 
-Both sides send files. Clients send pictures (sealed memfds) and the PDF of a print request; Android sends the
+Both sides send files. Clients send pictures (sealed memfds), the PDF of a print request and the attachments of an email draft; Android sends the
 cast socket of a screen cast (`portal.response` to `portal.screencast_start`). Android sets the files on the
 socket for the one write of the line (`LocalSocket.setFileDescriptorsForSend`, cleared after it); clients read
 with `recvmsg` (`MSG_CMSG_CLOEXEC`) and keep the files in order until a line takes them, as Android does.
@@ -141,7 +141,15 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | --- | --- | --- | --- |
 | `portal.open_file` | `home`, `title`, `multiple`, `directory`, `types` (mime types, `*/*` for any) | the document picker (`ACTION_OPEN_DOCUMENT`, or `ACTION_OPEN_DOCUMENT_TREE` for a folder) | the files in the shared home; a document of another provider is copied into `.cache/pc-wayland/open` first; a folder must be of the storage |
 | `portal.save_file` | `home`, `title`, `name`, `mime` (may be empty) | `ACTION_CREATE_DOCUMENT`, which makes the file | its path; a file made outside the storage is removed and the answer is 2 |
+| `portal.save_files` | `home`, `title`, `names` (at most 64) | `ACTION_OPEN_DOCUMENT_TREE`, then each name made in that folder | their paths in the order of `names`; none when the folder is not of the storage (2) |
 | `portal.screenshot` | `home` | a capture of the display, saved as `Pictures/Screenshots/Screenshot_<date>-<time>.png` | that file |
+| `portal.account` | `home`, `app_id`, `reason` | a dialog; on yes, the Android user's name and photo (saved in the home as `.cache/pc-wayland/account/avatar.png`) | `name` (may be empty) and `paths` with the photo, none without one (1 when denied) |
+| `portal.location_start` | `app_id`, `accuracy` (GeoClue's level, 0 to 5), `distance` (meters), `time` (seconds) | `LocationManager` updates for that client (asks Android's permission first when missing) | no answer: fixes (`portal.location`), or `portal.location_stopped` when it cannot run |
+| `portal.location_stop` | the `id` of the start | removes its updates | no answer |
+| `portal.wallpaper` | `app_id`, `set_on` (`background`, `lockscreen` or `both`), `fd` 0, `fds` 1: the picture | a dialog with the picture; on yes, the Android wallpaper | none (1 when refused, 2 when not an image) |
+| `portal.email` | `app_id`, `addresses`, `cc`, `bcc`, `subject`, `body`, `names` (file names, may be empty strings), `fds` 0 to 4: the attachments | Android's chooser for a draft: `ACTION_SENDTO`, or `ACTION_SEND` with the files as content URIs | none (2 when no app opened it) |
+| `portal.choose_app` | `app_id`, `uri`, `choices` (desktop file ids), `names` (side by side), `last_choice` | a dialog listing the names, the last choice first | none; `choice`, the id picked (1 when cancelled) |
+| `portal.pick_color` | `app_id` | the display's capture frozen over the desktop; the person taps a pixel | none; `color`, `#rrggbb` (1 when cancelled) |
 | `portal.print` | `title`, `fd` 0, `fds` 1: the PDF | Android's print dialog | none (1 when nothing was printed) |
 | `portal.access` | `app_id`, `title`, `subtitle`, `body`, `grant_label`, `deny_label` | a dialog; empty labels are Android's | none (0 granted, 1 denied) |
 | `portal.inhibit` | `idle`, `suspend`, `app_id`, `reason` | a wake lock: the screen stays on for `idle`, the device awake for `suspend` only | no answer |
@@ -174,6 +182,13 @@ portal's (0 done, 1 cancelled by the person, 2 failed).
 A started screen cast: `{"type":"portal.response","id":9,"response":0,"paths":[],"width":1920,"height":1080,"fds":1}`.
 The cast runs until its socket closes on either side, `portal.screencast_stop`, or the end of the connection
 (Android stops every cast of the connection). A connection runs 4 casts at most.
+
+### Android to client: location
+
+- `{"type":"portal.location","id":3,"latitude":-15.78,"longitude":-47.93,"time":1766000000000,"accuracy":20.0}`: a fix of
+  the `portal.location_start` with that `id`; `altitude`, `speed` (m/s) and `heading` (degrees) only when Android knows them.
+- `{"type":"portal.location_stopped","id":3}`: Android cannot give that client fixes. pc-portal sends the started clients'
+  lines again after every hello.
 
 ### Android to client: shortcuts and remote control
 

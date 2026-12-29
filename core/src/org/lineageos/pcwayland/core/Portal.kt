@@ -13,6 +13,9 @@ object Portal {
     const val RESPONSE_CANCELLED = 1L
     const val RESPONSE_FAILED = 2L
 
+    /** Bytes of one email attachment Android takes. */
+    const val MAX_ATTACHMENT_BYTES = 64L shl 20
+
     /** Inhibitions a connection may hold at once. */
     const val MAX_INHIBITIONS = 32
 
@@ -74,6 +77,9 @@ data class ShortcutBinding(
     }
 }
 
+/** An app of AppChooser's list: its desktop file id and the name the person reads. */
+data class AppChoice(val id: String, val name: String)
+
 /** What a container's pc-portal asked for; [id] is pc-portal's, unique on its connection. */
 sealed interface PortalRequest {
     val id: Long
@@ -102,8 +108,57 @@ sealed interface PortalRequest {
         override val parentWindow: String = "",
     ) : PortalRequest
 
+    /** Files named [names] to save in one folder of the storage, which the person picks; the picker's folder gets them made. */
+    data class SaveFiles(override val id: Long, val home: String, val title: String, val names: List<String>) : PortalRequest
+
     /** The screen, saved into the home's Pictures/Screenshots. */
     data class Screenshot(override val id: Long, val home: String) : PortalRequest
+
+    /** The eyedropper: the person taps a pixel of the display's picture (Screenshot's PickColor). */
+    data class PickColor(override val id: Long) : PortalRequest
+
+    /**
+     * AppChooser: the person picks one of [choices] (the last one chosen, [lastChoice], first). The answer is the
+     * chosen id.
+     */
+    data class ChooseApp(override val id: Long, val appId: String, val choices: List<AppChoice>) : PortalRequest
+
+    /**
+     * A draft for an Android mail app: the recipients, the text, and the files in the line's fds ([attachmentNames] side
+     * by side with them, empty when the app gave no path).
+     */
+    data class Email(
+        override val id: Long,
+        val to: List<String>,
+        val cc: List<String>,
+        val bcc: List<String>,
+        val subject: String,
+        val body: String,
+        val attachmentNames: List<String>,
+    ) : PortalRequest
+
+    /**
+     * Who the person is (Account's GetUserInformation): the Android user's name and photo, once the person agrees. [reason] is
+     * the app's, in its words; [home] is where the photo is saved.
+     */
+    data class Account(override val id: Long, val home: String, val appId: String, val reason: String) : PortalRequest
+
+    /**
+     * Location fixes for a GeoClue client of the container ([accuracy] is GeoClue's level, 0 to 5), until [LocationStop] of the
+     * same id: one fix at most every [timeSeconds] and [distanceMeters]. They come as [PortalReplies.location].
+     */
+    data class LocationStart(
+        override val id: Long,
+        val appId: String,
+        val accuracy: Int,
+        val distanceMeters: Long,
+        val timeSeconds: Long,
+    ) : PortalRequest
+
+    data class LocationStop(override val id: Long) : PortalRequest
+
+    /** The picture in the line's fd as the Android wallpaper, once the person agrees: [setOn] is "background", "lockscreen" or "both". */
+    data class Wallpaper(override val id: Long, val setOn: String) : PortalRequest
 
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String, override val parentWindow: String = "") : PortalRequest
@@ -166,6 +221,10 @@ sealed interface PortalRequest {
 
     companion object {
         private const val MAX_TYPES = 32
+        private const val MAX_SAVE_FILES = 64
+        private const val MAX_CHOICES = 64
+        private const val MAX_RECIPIENTS = 64
+        private const val MAX_BODY_CHARS = 24_576
         private const val MAX_TEXT_CHARS = 1000
         private const val MAX_APP_ID_CHARS = 255
         private val HOME = Regex("/home/[a-z_][a-z0-9_.-]{0,31}|" + Regex.escape(OpenWith.ANDROID_STORAGE))
@@ -183,7 +242,28 @@ sealed interface PortalRequest {
                     SaveFile(id, it, titleOf(m), OpenWith.safeNameOf(m.string("name").orEmpty()), mimeOf(m), parentOf(m))
                 }
             },
+            "save_files" to { m, id ->
+                val names = stringsOf(m, "names").map(OpenWith::safeNameOf).take(MAX_SAVE_FILES)
+                homeOf(m)?.let { SaveFiles(id, it, titleOf(m), names) }?.takeIf { names.isNotEmpty() }
+            },
             "screenshot" to { m, id -> homeOf(m)?.let { Screenshot(id, it) } },
+            "choose_app" to { m, id ->
+                ChooseApp(id, appIdOf(m), choicesOf(m)).takeIf { it.choices.isNotEmpty() }
+            },
+            "email" to { m, id ->
+                Email(
+                    id, stringsOf(m, "addresses").take(MAX_RECIPIENTS), stringsOf(m, "cc").take(MAX_RECIPIENTS),
+                    stringsOf(m, "bcc").take(MAX_RECIPIENTS), textOf(m, "subject"),
+                    m.string("body").orEmpty().take(MAX_BODY_CHARS), stringsOf(m, "names").take(Bridge.MAX_FDS_PER_LINE),
+                )
+            },
+            "account" to { m, id -> homeOf(m)?.let { Account(id, it, appIdOf(m), textOf(m, "reason")) } },
+            "location_start" to { m, id ->
+                LocationStart(id, appIdOf(m), (m.long("accuracy") ?: 0L).toInt(), m.long("distance") ?: 0L, m.long("time") ?: 0L)
+            },
+            "location_stop" to { _, id -> LocationStop(id) },
+            "wallpaper" to { m, id -> Wallpaper(id, textOf(m, "set_on")) },
+            "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m), parentOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },
             "uninhibit" to { _, id -> Uninhibit(id) },
@@ -238,6 +318,15 @@ sealed interface PortalRequest {
             }.distinctBy { it.id }.take(Portal.MAX_SHORTCUTS)
         }
 
+        // ids and names side by side; the last choice goes first, and a nameless app is shown by its id.
+        private fun choicesOf(message: BridgeMessage): List<AppChoice> {
+            val names = stringsOf(message, "names")
+            val last = textOf(message, "last_choice")
+            return stringsOf(message, "choices").mapIndexedNotNull { i, id ->
+                AppChoice(id, names.getOrElse(i) { "" }.ifEmpty { id }).takeIf { id.isNotEmpty() }
+            }.distinctBy { it.id }.take(MAX_CHOICES).sortedByDescending { it.id == last }
+        }
+
         private fun textOf(message: BridgeMessage, key: String) = message.string(key).orEmpty().take(MAX_TEXT_CHARS)
 
         private fun mimeOf(message: BridgeMessage) = message.string("mime")?.lowercase()?.takeIf { MIME.matches(it) }.orEmpty()
@@ -270,6 +359,31 @@ object PortalReplies {
         "${Portal.SERVICE}.response",
         mapOf("id" to id, "response" to response, "paths" to paths),
     )
+
+    /** A request the person answered with one value: [key] is the member pc-portal reads it from (a color, a choice). */
+    fun picked(id: Long, key: String, value: String) = BridgeMessage(
+        "${Portal.SERVICE}.response",
+        mapOf("id" to id, "response" to Portal.RESPONSE_OK, "paths" to emptyList<String>(), key to value),
+    )
+
+    /** The person's name, and the photo's path in [paths] (none without one). */
+    fun account(id: Long, name: String, paths: List<String>) = BridgeMessage(
+        "${Portal.SERVICE}.response",
+        mapOf("id" to id, "response" to Portal.RESPONSE_OK, "paths" to paths, "name" to name),
+    )
+
+    /** A fix of the location client [id]; GeoClue's unknown values (-1, or no altitude) are left out. */
+    fun location(id: Long, fix: LocationFix) = BridgeMessage(
+        "${Portal.SERVICE}.location",
+        listOfNotNull(
+            "id" to id, "latitude" to fix.latitude, "longitude" to fix.longitude, "time" to fix.millis,
+            fix.accuracy?.let { "accuracy" to it }, fix.altitude?.let { "altitude" to it },
+            fix.speed?.let { "speed" to it }, fix.heading?.let { "heading" to it },
+        ).toMap(),
+    )
+
+    /** Android cannot give the location client [id] fixes (no permission, location off). */
+    fun locationStopped(id: Long) = BridgeMessage("${Portal.SERVICE}.location_stopped", mapOf("id" to id))
 
     /** A screen cast started: the mirror's size; the line carries the cast socket (BRIDGE.md, "The cast socket"). */
     fun castStarted(id: Long, width: Int, height: Int) = BridgeMessage(
@@ -315,6 +429,36 @@ object PortalReplies {
             "contrast" to if (appearance.isHighContrast) 1L else 0L,
         ).toMap(),
     )
+}
+
+/** One position, in the units GeoClue uses (degrees, meters, meters per second); null for what Android does not know. */
+data class LocationFix(
+    val latitude: Double,
+    val longitude: Double,
+    val millis: Long,
+    val accuracy: Double?,
+    val altitude: Double?,
+    val speed: Double?,
+    val heading: Double?,
+)
+
+/** Which Android location providers serve a GeoClue accuracy level, best first. */
+object LocationProviders {
+    /** GeoClue's levels: 0 none, 1 country, 2 city, 3 neighborhood, 4 street, 5 exact. */
+    private const val CITY = 2
+    private val COARSE = listOf("fused", "network", "passive")
+    private val FINE = listOf("fused", "gps", "network", "passive")
+
+    fun forAccuracy(level: Int): List<String> = when {
+        level <= 0 -> emptyList()
+        level <= CITY -> COARSE
+        else -> FINE
+    }
+}
+
+/** The eyedropper's answer: "#rrggbb" of an ARGB pixel. */
+object PortalColors {
+    fun hexOf(argb: Int) = "#%06x".format(argb and 0xffffff)
 }
 
 /** Where the portal's files are, in Android's storage and in the containers' shared home. */

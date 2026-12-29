@@ -2,15 +2,20 @@ package org.lineageos.pcwayland
 
 import android.app.Activity
 import android.app.UiModeManager
+import android.app.WallpaperManager
+import android.graphics.BitmapFactory
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.UserHandle
+import android.os.UserManager
 import android.provider.DocumentsContract
 import android.system.Os
 import android.util.Log
+import android.webkit.MimeTypeMap
 import android.view.Display
 import android.view.WindowManagerGlobal
 import android.widget.Toast
@@ -44,13 +49,15 @@ import kotlin.reflect.KClass
 class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     /**
      * A request the person answers in [PortalActivity]; [printFile] is the PDF of a print request, [shortcutPlan] what a
-     * bind request asks for.
+     * bind request asks for, [screen] the picture of the display a color is picked from, [picture] the file a wallpaper is set from.
      */
     class Waiting(
         val peer: BridgePeer,
         val request: PortalRequest,
         val printFile: File? = null,
         val shortcutPlan: LinuxShortcuts.Plan? = null,
+        val screen: Bitmap? = null,
+        val picture: File? = null,
     )
 
     override val service = Portal.SERVICE
@@ -59,6 +66,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     private val worker = Executors.newSingleThreadExecutor()
     private val random = SecureRandom()
     private val files by lazy { FileBridge(app) }
+    private val mail by lazy { LinuxEmail(app) }
     private val peers = ConcurrentHashMap.newKeySet<BridgePeer>()
     private val waiting = ConcurrentHashMap<String, Waiting>()
     private val wakeLocks = ConcurrentHashMap<Pair<BridgePeer, Long>, PowerManager.WakeLock>()
@@ -73,17 +81,28 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
      */
     val shortcuts = LinuxShortcuts(app)
 
+    /** Location fixes for the containers' GeoClue clients. */
+    private val location by lazy { LinuxLocation(app) }
+
     /** Remote control sessions (RemoteInputStopReceiver stops them). */
     val remote = LinuxRemoteInput(app)
 
     private val handlers: Map<KClass<out PortalRequest>, (BridgePeer, PortalRequest, List<FileDescriptor>) -> Unit> = mapOf(
         PortalRequest.OpenFiles::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.SaveFile::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
+        PortalRequest.SaveFiles::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.Access::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.Print::class to ::print,
         PortalRequest.Screenshot::class to { peer, request, _ ->
             worker.execute { saveScreenshot(peer, request as PortalRequest.Screenshot) }
         },
+        PortalRequest.Wallpaper::class to { peer, request, fds -> receiveWallpaper(peer, request, fds) },
+        PortalRequest.LocationStart::class to { peer, request, _ -> startLocation(peer, request as PortalRequest.LocationStart) },
+        PortalRequest.LocationStop::class to { peer, request, _ -> location.stop(peer, request.id) },
+        PortalRequest.Account::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
+        PortalRequest.Email::class to { peer, request, fds -> composeEmail(peer, request as PortalRequest.Email, fds) },
+        PortalRequest.ChooseApp::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
+        PortalRequest.PickColor::class to { peer, request, _ -> worker.execute { pickColor(peer, request) } },
         PortalRequest.Inhibit::class to { peer, request, _ -> inhibit(peer, request as PortalRequest.Inhibit) },
         PortalRequest.Uninhibit::class to { peer, request, _ -> wakeLocks.remove(peer to request.id)?.release() },
         PortalRequest.ScreenCastStart::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
@@ -118,19 +137,30 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
             answerShortcuts(entry.peer, entry.request.id, plan.known + plan.asked)
         },
         PortalRequest.RemoteStart::class to ::startRemote,
+        PortalRequest.Account::class to { entry -> worker.execute { answerAccount(entry) } },
+        PortalRequest.Wallpaper::class to { entry -> worker.execute { setWallpaper(entry) } },
+        PortalRequest.LocationStart::class to { entry -> runLocation(entry.peer, entry.request as PortalRequest.LocationStart) },
     )
 
     // What a "no" answers instead of "cancelled": a bind request keeps the shortcuts it had.
     private val refusals: Map<KClass<out PortalRequest>, (Waiting) -> Unit> = mapOf(
+        PortalRequest.LocationStart::class to { entry -> entry.peer.send(PortalReplies.locationStopped(entry.request.id)) },
         PortalRequest.ShortcutsBind::class to { entry ->
             answerShortcuts(entry.peer, entry.request.id, entry.shortcutPlan?.known.orEmpty())
         },
+    )
+
+    // The member of portal.response that a request's picked value goes in (onPicked).
+    private val pickKeys: Map<KClass<out PortalRequest>, String> = mapOf(
+        PortalRequest.PickColor::class to "color",
+        PortalRequest.ChooseApp::class to "choice",
     )
 
     // Paths of what the picker gave, per request kind; an empty list when none is in the shared home.
     private val pathReaders: Map<KClass<out PortalRequest>, (PortalRequest, List<Uri>) -> List<String>> = mapOf(
         PortalRequest.OpenFiles::class to { request, uris -> openedPathsOf(request as PortalRequest.OpenFiles, uris) },
         PortalRequest.SaveFile::class to { request, uris -> savedPathsOf(request as PortalRequest.SaveFile, uris) },
+        PortalRequest.SaveFiles::class to { request, uris -> savedFilesIn(request as PortalRequest.SaveFiles, uris) },
     )
 
     init {
@@ -150,6 +180,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         waiting.entries.removeIf { it.value.peer == peer }
         shortcuts.onDisconnected(peer)
         remote.onDisconnected(peer)
+        location.onDisconnected(peer)
     }
 
     override fun onMessage(peer: BridgePeer, message: BridgeMessage, fds: List<FileDescriptor>) {
@@ -179,10 +210,21 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         }
     }
 
+    /** PortalActivity: what the person picked (a color, a choice), or null when nothing was. */
+    fun onPicked(token: String, value: String?) {
+        val entry = waiting.remove(token) ?: return
+        entry.screen?.recycle()
+        val key = pickKeys[entry.request::class]
+        if (value == null || key == null) return answer(entry, Portal.RESPONSE_CANCELLED)
+        entry.peer.send(PortalReplies.picked(entry.request.id, key, value))
+    }
+
     /** PortalActivity: the person's answer to a question, or how a print request ended. */
     fun onAnswered(token: String, isDone: Boolean) {
         val entry = waiting.remove(token) ?: return
         entry.printFile?.delete()
+        entry.screen?.recycle()
+        if (entry.request !is PortalRequest.Wallpaper || !isDone) entry.picture?.delete()
         grants[entry.request::class]?.takeIf { isDone }?.let { return it(entry) }
         refusals[entry.request::class]?.takeIf { !isDone }?.let { return it(entry) }
         answer(entry, responseOf(isDone, Portal.RESPONSE_CANCELLED))
@@ -288,6 +330,25 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
             }
         }
 
+    // The person picked a folder: each name is made in it (a name taken gets Android's suffix), and all or none, so
+    // the app never gets some of its files. A folder outside the storage is not one the Linux app can write to.
+    private fun savedFilesIn(request: PortalRequest.SaveFiles, uris: List<Uri>): List<String> {
+        val tree = uris.singleOrNull()?.takeIf { it.authority == STORAGE_AUTHORITY } ?: return emptyList()
+        val folder = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: return emptyList()
+        if (PortalFiles.containerPathOfDocument(folder, request.home) == null) return emptyList()
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, folder)
+        val made = request.names.mapNotNull { name ->
+            runCatching { DocumentsContract.createDocument(app.contentResolver, parent, typeOfName(name), name) }.getOrNull()
+        }
+        val paths = made.mapNotNull { storagePathOf(it, request.home, DocumentsContract::getDocumentId) }
+        if (paths.size == request.names.size) return paths
+        made.forEach { runCatching { DocumentsContract.deleteDocument(app.contentResolver, it) } }
+        return emptyList()
+    }
+
+    private fun typeOfName(name: String): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: BINARY_TYPE
+
     private fun storagePathOf(uri: Uri, home: String, idOf: (Uri) -> String): String? {
         if (uri.authority != STORAGE_AUTHORITY) return null
         return runCatching { idOf(uri) }.getOrNull()?.let { PortalFiles.containerPathOfDocument(it, home) }
@@ -306,17 +367,35 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         waitFor(Waiting(peer, request, file))
     }
 
-    private fun copyFile(fd: FileDescriptor, target: File): Boolean = runCatching {
+    // The attachments are copied now, as the PDF is: the line's fds are closed once this returns. The draft opens in
+    // Android's chooser; the answer says it was handed over, not that it was sent.
+    private fun composeEmail(peer: BridgePeer, request: PortalRequest.Email, fds: List<FileDescriptor>) {
+        val targets = fds.mapIndexed { i, _ -> mail.fileFor(request.attachmentNames.getOrNull(i)?.ifEmpty { null } ?: ATTACHMENT_NAME) }
+        val isCopied = fds.zip(targets).all { (fd, target) -> copyFile(fd, target, Portal.MAX_ATTACHMENT_BYTES) }
+        if (!isCopied) {
+            targets.forEach { it.parentFile?.deleteRecursively() }
+            toast(R.string.portal_email_failed)
+            return peer.send(PortalReplies.response(request.id, Portal.RESPONSE_FAILED))
+        }
+        main.post {
+            val isStarted = runCatching { app.startActivity(mail.intentOf(request, targets)) }
+                .onFailure { Log.w(TAG, "portal: email: ${it.message}") }.isSuccess
+            if (!isStarted) toast(R.string.portal_email_failed)
+            peer.send(PortalReplies.response(request.id, responseOf(isStarted, Portal.RESPONSE_FAILED)))
+        }
+    }
+
+    private fun copyFile(fd: FileDescriptor, target: File, limit: Long = MAX_PRINT_BYTES): Boolean = runCatching {
         val buffer = ByteArray(COPY_BUFFER)
         FileOutputStream(target).use { out ->
             var offset = 0L
-            while (offset < MAX_PRINT_BYTES) {
+            while (offset < limit) {
                 val count = Os.pread(fd, buffer, 0, buffer.size, offset)
                 if (count <= 0) break
                 out.write(buffer, 0, count)
                 offset += count
             }
-            offset in 1 until MAX_PRINT_BYTES
+            offset in 1 until limit
         }
     }.getOrDefault(false)
 
@@ -334,6 +413,74 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         }.getOrNull() == true
         val paths = listOfNotNull(created?.second?.takeIf { isSaved })
         peer.send(PortalReplies.response(request.id, responseOf(isSaved, Portal.RESPONSE_FAILED), paths))
+    }
+
+    // The picture is copied now (the line's fd is closed once this returns) and checked as an image before the person
+    // is asked.
+    private fun receiveWallpaper(peer: BridgePeer, request: PortalRequest, fds: List<FileDescriptor>) {
+        val file = File(File(app.cacheDir, WALLPAPER_FOLDER).apply { mkdirs() }, "${System.nanoTime()}")
+        val isCopied = fds.firstOrNull()?.let { copyFile(it, file, Portal.MAX_ATTACHMENT_BYTES) } ?: false
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(file.path, it) }
+        if (!isCopied || size.outWidth <= 0) {
+            file.delete()
+            toast(R.string.portal_wallpaper_failed)
+            return peer.send(PortalReplies.response(request.id, Portal.RESPONSE_FAILED))
+        }
+        waitFor(Waiting(peer, request, picture = file))
+    }
+
+    // The person said yes: the picture, as large as the display needs, becomes the wallpaper for what was asked.
+    private fun setWallpaper(entry: Waiting) {
+        val request = entry.request as PortalRequest.Wallpaper
+        val file = entry.picture
+        val bitmap = file?.let { WallpaperPictures.decode(it, app.resources.displayMetrics) }
+        val flags = WALLPAPER_FLAGS.getOrDefault(request.setOn, WALLPAPER_BOTH)
+        val isSet = bitmap != null && runCatching {
+            app.getSystemService(WallpaperManager::class.java).setBitmap(bitmap, null, true, flags)
+        }.onFailure { Log.w(TAG, "portal: wallpaper: ${it.message}") }.isSuccess
+        file?.delete()
+        if (!isSet) toast(R.string.portal_wallpaper_failed)
+        answer(entry, responseOf(isSet, Portal.RESPONSE_FAILED))
+    }
+
+    // Without Android's permission the person is asked first (PortalActivity); with location off, a toast says where.
+    private fun startLocation(peer: BridgePeer, request: PortalRequest.LocationStart) {
+        if (!location.hasPermission()) return waitFor(Waiting(peer, request))
+        runLocation(peer, request)
+    }
+
+    private fun runLocation(peer: BridgePeer, request: PortalRequest.LocationStart) {
+        if (peer !in peers) return
+        if (!location.isEnabled()) toast(R.string.portal_location_off)
+        if (!location.start(peer, request)) peer.send(PortalReplies.locationStopped(request.id))
+    }
+
+    // The Android user's name and photo (the photo saved in the shared home, where the container reads it); an
+    // empty name and no photo are answered as they are, and pc-portal falls back to the login.
+    private fun answerAccount(entry: Waiting) {
+        val request = entry.request as PortalRequest.Account
+        val users = app.getSystemService(UserManager::class.java)
+        val photo = runCatching { users.getUserIcon(UserHandle.myUserId()) }.getOrNull()
+        val saved = photo?.let { saveAvatar(it, request.home) }
+        entry.peer.send(PortalReplies.account(request.id, users.userName.orEmpty(), listOfNotNull(saved)))
+    }
+
+    private fun saveAvatar(photo: Bitmap, home: String): String? {
+        val created = files.replaceFile(AVATAR_FOLDER, PNG_TYPE, AVATAR_NAME, home) ?: return null
+        val isSaved = runCatching {
+            app.contentResolver.openOutputStream(created.first)?.use { photo.compress(Bitmap.CompressFormat.PNG, PNG_QUALITY, it) }
+        }.getOrNull() == true
+        return created.second.takeIf { isSaved }
+    }
+
+    // The display as it is now, frozen: the person taps the pixel on it (PortalActivity).
+    private fun pickColor(peer: BridgePeer, request: PortalRequest) {
+        val screen = captureScreen()
+        if (screen == null) {
+            toast(R.string.portal_pick_color_failed)
+            return peer.send(PortalReplies.response(request.id, Portal.RESPONSE_FAILED))
+        }
+        waitFor(Waiting(peer, request, screen = screen))
     }
 
     private fun captureScreen(): Bitmap? = runCatching {
@@ -375,9 +522,20 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
         const val PRINT_FOLDER = "print"
         const val PNG_TYPE = "image/png"
+        const val AVATAR_NAME = "avatar.png"
+        const val WALLPAPER_FOLDER = "wallpaper"
+        const val WALLPAPER_BOTH = WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+        val WALLPAPER_FLAGS = mapOf(
+            "background" to WallpaperManager.FLAG_SYSTEM,
+            "lockscreen" to WallpaperManager.FLAG_LOCK,
+            "both" to WALLPAPER_BOTH,
+        )
+        val AVATAR_FOLDER = listOf(".cache", "pc-wayland", "account")
+        const val BINARY_TYPE = "application/octet-stream"
         const val PNG_QUALITY = 100
         const val TOKEN_BYTES = 16
         const val COPY_BUFFER = 64 * 1024
+        const val ATTACHMENT_NAME = "attachment"
         const val PDF_HEAD = 8
         const val MAX_PRINT_BYTES = 512L shl 20
 

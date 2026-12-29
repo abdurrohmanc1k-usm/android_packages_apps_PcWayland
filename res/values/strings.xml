@@ -84,4 +84,20 @@
     <string name="remote_active_text">Tap Stop to end it.</string>
     <string name="remote_stop">Stop</string>
     <string name="compositor_channel">Linux apps are running</string>
+    <string name="portal_pick_color_failed">Could not pick a color. Try again.</string>
+    <string name="portal_pick_color_hint">Tap the color you want.</string>
+    <string name="portal_choose_app">Open with</string>
+    <string name="portal_access_cancel">Cancel</string>
+    <string name="portal_email_failed">No email app could open this message.</string>
+    <string name="account_title">Share your name and photo with %1$s?</string>
+    <string name="account_title_unknown">Share your name and photo with an app of %1$s?</string>
+    <string name="account_message">It asked who you are.</string>
+    <string name="account_share">Share</string>
+    <string name="portal_location_off">Location is off. Turn it on in Settings.</string>
+    <string name="wallpaper_title">Set as wallpaper?</string>
+    <string name="wallpaper_message">A Linux app offers this picture for the home screen and the lock screen.</string>
+    <string name="wallpaper_message_home">A Linux app offers this picture for the home screen.</string>
+    <string name="wallpaper_message_lock">A Linux app offers this picture for the lock screen.</string>
+    <string name="wallpaper_set">Set</string>
+    <string name="portal_wallpaper_failed">Could not set the wallpaper.</string>
 </resources>

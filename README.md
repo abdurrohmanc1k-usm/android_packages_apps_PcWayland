@@ -771,6 +771,11 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   - The questions (Access, ScreenCast, GlobalShortcuts, RemoteDesktop) are application overlays over the desktop: `PortalActivity` itself is a
     transparent task outside the desk, and a Linux window opened at the same time (OBS's source properties) would
     cover it.
+  - **Email**: `ComposeEmail` hands the draft (`addresses`, `cc`, `bcc`, `subject`, `body`, attachments) to Android's
+    chooser, as `ACTION_SENDTO` for a draft without files and `ACTION_SEND` or `ACTION_SEND_MULTIPLE` with them. The
+    attachments are copied into the cache (up to 4 files of 64 MiB; a draft with more is refused, never cut; one named
+    by its path keeps its name) and reach the mail app as `content://` URIs of `OpenProvider`. The app is told the
+    draft was handed over, never that it was sent. A body is cut at 24 KiB.
   - **AppChooser**: Android shows the apps `OpenURI` offers, by the Name of their desktop files (in the session's
     language), the last one chosen first; the person taps one, and Back cancels. The bundle's `capivaos-android.desktop`
     ("Android", `xdg-open`) is one of them when it is offered, so a link or file can open in Android when no Linux
@@ -918,7 +923,7 @@ Clean places to add them:
   Linux app takes reach Android only through the portal's `OpenURI` or `xdg-open`.
 - Portals: no window is told apart (`parent_window` is ignored): a screenshot is always the whole display, and
   the picker and dialogs open as Android windows of their own. No
-  `Email`, `Account`, `Wallpaper` or `DynamicLauncher`.
+  `Account`, `Wallpaper` or `DynamicLauncher`.
 - ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
   picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and
   `restore_data` are ignored). Secure windows come out black. DmaBuf needs the consumer to import LINEAR buffers;

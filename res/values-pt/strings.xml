@@ -70,4 +70,5 @@
     <string name="portal_pick_color_hint">Toque na cor que você quer.</string>
     <string name="portal_choose_app">Abrir com</string>
     <string name="portal_access_cancel">Cancelar</string>
+    <string name="portal_email_failed">Nenhum app de e-mail conseguiu abrir esta mensagem.</string>
 </resources>

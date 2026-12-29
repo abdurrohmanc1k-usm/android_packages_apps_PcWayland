@@ -29,8 +29,8 @@ Portal::~Portal() {
 // pc-portal that has it already (D-Bus activation and the session racing) keeps it.
 int Portal::start() {
     using Adder = int (*)(Portal&);
-    static const Adder kInterfaces[] = {addAccess,     addAppChooser,   addBackground,    addFileChooser,
-                                        addGlobalShortcuts, addInhibit, addNotification, addPrint,
+    static const Adder kInterfaces[] = {addAccess,     addAppChooser,   addBackground,    addEmail,
+                                        addFileChooser, addGlobalShortcuts, addInhibit, addNotification, addPrint,
                                         addRemoteDesktop, addScreenCast, addScreenshot,  addSettings};
     for (Adder add : kInterfaces) {
         int r = add(*this);
@@ -66,6 +66,11 @@ int Portal::ask(sd_bus_message* call, const char* handle, uint64_t id, const Jso
                 int fd) {
     std::vector<int> fds;
     if (fd >= 0) fds.push_back(fd);
+    return askWithFiles(call, handle, id, line, std::move(writer), fds);
+}
+
+int Portal::askWithFiles(sd_bus_message* call, const char* handle, uint64_t id, const JsonObject& line,
+                         ResultsWriter writer, const std::vector<int>& fds) {
     return send(call, handle, id, line, {nullptr, handle, std::move(writer), 0, nullptr}, fds);
 }
 

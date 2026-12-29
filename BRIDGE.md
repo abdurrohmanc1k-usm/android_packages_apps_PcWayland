@@ -32,7 +32,7 @@ the files it received, in order, and closes them once the line is handled. A mem
 gives its index among the line's fds (`"fd":0`). Files are read with `pread` from offset 0 (a memfd shares
 its offset with the sender). More than 16 files received without lines to take them closes the connection.
 
-Both sides send files. Clients send pictures (sealed memfds) and the PDF of a print request; Android sends the
+Both sides send files. Clients send pictures (sealed memfds), the PDF of a print request and the attachments of an email draft; Android sends the
 cast socket of a screen cast (`portal.response` to `portal.screencast_start`). Android sets the files on the
 socket for the one write of the line (`LocalSocket.setFileDescriptorsForSend`, cleared after it); clients read
 with `recvmsg` (`MSG_CMSG_CLOEXEC`) and keep the files in order until a line takes them, as Android does.
@@ -143,6 +143,7 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | `portal.save_file` | `home`, `title`, `name`, `mime` (may be empty) | `ACTION_CREATE_DOCUMENT`, which makes the file | its path; a file made outside the storage is removed and the answer is 2 |
 | `portal.save_files` | `home`, `title`, `names` (at most 64) | `ACTION_OPEN_DOCUMENT_TREE`, then each name made in that folder | their paths in the order of `names`; none when the folder is not of the storage (2) |
 | `portal.screenshot` | `home` | a capture of the display, saved as `Pictures/Screenshots/Screenshot_<date>-<time>.png` | that file |
+| `portal.email` | `app_id`, `addresses`, `cc`, `bcc`, `subject`, `body`, `names` (file names, may be empty strings), `fds` 0 to 4: the attachments | Android's chooser for a draft: `ACTION_SENDTO`, or `ACTION_SEND` with the files as content URIs | none (2 when no app opened it) |
 | `portal.choose_app` | `app_id`, `uri`, `choices` (desktop file ids), `names` (side by side), `last_choice` | a dialog listing the names, the last choice first | none; `choice`, the id picked (1 when cancelled) |
 | `portal.pick_color` | `app_id` | the display's capture frozen over the desktop; the person taps a pixel | none; `color`, `#rrggbb` (1 when cancelled) |
 | `portal.print` | `title`, `fd` 0, `fds` 1: the PDF | Android's print dialog | none (1 when nothing was printed) |

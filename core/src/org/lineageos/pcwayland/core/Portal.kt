@@ -13,6 +13,9 @@ object Portal {
     const val RESPONSE_CANCELLED = 1L
     const val RESPONSE_FAILED = 2L
 
+    /** Bytes of one email attachment Android takes. */
+    const val MAX_ATTACHMENT_BYTES = 64L shl 20
+
     /** Inhibitions a connection may hold at once. */
     const val MAX_INHIBITIONS = 32
 
@@ -97,6 +100,20 @@ sealed interface PortalRequest {
      */
     data class ChooseApp(override val id: Long, val appId: String, val choices: List<AppChoice>) : PortalRequest
 
+    /**
+     * A draft for an Android mail app: the recipients, the text, and the files in the line's fds ([attachmentNames] side
+     * by side with them, empty when the app gave no path).
+     */
+    data class Email(
+        override val id: Long,
+        val to: List<String>,
+        val cc: List<String>,
+        val bcc: List<String>,
+        val subject: String,
+        val body: String,
+        val attachmentNames: List<String>,
+    ) : PortalRequest
+
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String) : PortalRequest
 
@@ -149,6 +166,8 @@ sealed interface PortalRequest {
         private const val MAX_TYPES = 32
         private const val MAX_SAVE_FILES = 64
         private const val MAX_CHOICES = 64
+        private const val MAX_RECIPIENTS = 64
+        private const val MAX_BODY_CHARS = 24_576
         private const val MAX_TEXT_CHARS = 1000
         private const val MAX_APP_ID_CHARS = 255
         private val HOME = Regex("/home/[a-z_][a-z0-9_.-]{0,31}|" + Regex.escape(OpenWith.ANDROID_STORAGE))
@@ -169,6 +188,13 @@ sealed interface PortalRequest {
             "screenshot" to { m, id -> homeOf(m)?.let { Screenshot(id, it) } },
             "choose_app" to { m, id ->
                 ChooseApp(id, appIdOf(m), choicesOf(m)).takeIf { it.choices.isNotEmpty() }
+            },
+            "email" to { m, id ->
+                Email(
+                    id, stringsOf(m, "addresses").take(MAX_RECIPIENTS), stringsOf(m, "cc").take(MAX_RECIPIENTS),
+                    stringsOf(m, "bcc").take(MAX_RECIPIENTS), textOf(m, "subject"),
+                    m.string("body").orEmpty().take(MAX_BODY_CHARS), stringsOf(m, "names").take(Bridge.MAX_FDS_PER_LINE),
+                )
             },
             "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m)) },

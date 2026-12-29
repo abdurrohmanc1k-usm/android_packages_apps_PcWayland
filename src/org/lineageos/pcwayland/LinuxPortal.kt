@@ -59,6 +59,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     private val worker = Executors.newSingleThreadExecutor()
     private val random = SecureRandom()
     private val files by lazy { FileBridge(app) }
+    private val mail by lazy { LinuxEmail(app) }
     private val peers = ConcurrentHashMap.newKeySet<BridgePeer>()
     private val waiting = ConcurrentHashMap<String, Waiting>()
     private val wakeLocks = ConcurrentHashMap<Pair<BridgePeer, Long>, PowerManager.WakeLock>()
@@ -85,6 +86,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.Screenshot::class to { peer, request, _ ->
             worker.execute { saveScreenshot(peer, request as PortalRequest.Screenshot) }
         },
+        PortalRequest.Email::class to { peer, request, fds -> composeEmail(peer, request as PortalRequest.Email, fds) },
         PortalRequest.ChooseApp::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.PickColor::class to { peer, request, _ -> worker.execute { pickColor(peer, request) } },
         PortalRequest.Inhibit::class to { peer, request, _ -> inhibit(peer, request as PortalRequest.Inhibit) },
@@ -335,17 +337,35 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         waitFor(Waiting(peer, request, file))
     }
 
-    private fun copyFile(fd: FileDescriptor, target: File): Boolean = runCatching {
+    // The attachments are copied now, as the PDF is: the line's fds are closed once this returns. The draft opens in
+    // Android's chooser; the answer says it was handed over, not that it was sent.
+    private fun composeEmail(peer: BridgePeer, request: PortalRequest.Email, fds: List<FileDescriptor>) {
+        val targets = fds.mapIndexed { i, _ -> mail.fileFor(request.attachmentNames.getOrNull(i)?.ifEmpty { null } ?: ATTACHMENT_NAME) }
+        val isCopied = fds.zip(targets).all { (fd, target) -> copyFile(fd, target, Portal.MAX_ATTACHMENT_BYTES) }
+        if (!isCopied) {
+            targets.forEach { it.parentFile?.deleteRecursively() }
+            toast(R.string.portal_email_failed)
+            return peer.send(PortalReplies.response(request.id, Portal.RESPONSE_FAILED))
+        }
+        main.post {
+            val isStarted = runCatching { app.startActivity(mail.intentOf(request, targets)) }
+                .onFailure { Log.w(TAG, "portal: email: ${it.message}") }.isSuccess
+            if (!isStarted) toast(R.string.portal_email_failed)
+            peer.send(PortalReplies.response(request.id, responseOf(isStarted, Portal.RESPONSE_FAILED)))
+        }
+    }
+
+    private fun copyFile(fd: FileDescriptor, target: File, limit: Long = MAX_PRINT_BYTES): Boolean = runCatching {
         val buffer = ByteArray(COPY_BUFFER)
         FileOutputStream(target).use { out ->
             var offset = 0L
-            while (offset < MAX_PRINT_BYTES) {
+            while (offset < limit) {
                 val count = Os.pread(fd, buffer, 0, buffer.size, offset)
                 if (count <= 0) break
                 out.write(buffer, 0, count)
                 offset += count
             }
-            offset in 1 until MAX_PRINT_BYTES
+            offset in 1 until limit
         }
     }.getOrDefault(false)
 
@@ -418,6 +438,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         const val PNG_QUALITY = 100
         const val TOKEN_BYTES = 16
         const val COPY_BUFFER = 64 * 1024
+        const val ATTACHMENT_NAME = "attachment"
         const val PDF_HEAD = 8
         const val MAX_PRINT_BYTES = 512L shl 20
 

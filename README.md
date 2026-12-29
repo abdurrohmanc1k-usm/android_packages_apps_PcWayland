@@ -720,6 +720,11 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     buttons and the default action; their clicks come back as `ActionInvoked` with the app's action and target.
   - **Inhibit**: blocking idle holds a screen-bright wake lock, blocking suspend a partial one, until the app
     closes the request or the connection ends. `CreateMonitor` reports a running session that never ends.
+  - **org.freedesktop.ScreenSaver** (not a portal: pc-portal also owns this name on the session bus, at
+    `/org/freedesktop/ScreenSaver` and `/ScreenSaver`): `Inhibit(application, reason)` returns a cookie and holds
+    the same screen-bright wake lock as the portal's Inhibit; `UnInhibit(cookie)` releases it, only for the caller
+    that took it. A caller that leaves the bus loses what it held (16 cookies each at most). `GetActive` says no.
+    `org.gnome.SessionManager` is not served: owning that name would make apps think a GNOME session runs.
   - **Screenshot**: a capture of the whole display (`IWindowManager.captureDisplay`, `READ_FRAME_BUFFER`; secure
     windows come out black), saved as `~/Pictures/Screenshots/Screenshot_<date>-<time>.png`.
   - **ScreenCast** (version 4): the whole screen as a PipeWire video source, for OBS's "Screen Capture
@@ -813,6 +818,7 @@ and tries again every 5 s.
 | zwp_input_method_manager_v2 (a Wayland input method such as Fcitx5: popup surface, keyboard grab) | 1 |
 | zwp_virtual_keyboard_manager_v1 (keys with a keymap of their own, as Fcitx5 forwards them) | 1 |
 | xdg_activation_v1 (raises the window's task) | 1 |
+| zwp_idle_inhibit_manager_v1 (the window's Activity keeps the screen on while a surface of the mapped window holds an inhibitor: `Scene::onWindowIdleInhibit`, `FLAG_KEEP_SCREEN_ON`) | 1 |
 | pc_tray_manager_v1 (ours, for pc-tray) | 1 |
 
 The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for the input method and virtual keyboard, see

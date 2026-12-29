@@ -31,7 +31,8 @@ int Portal::start() {
     using Adder = int (*)(Portal&);
     static const Adder kInterfaces[] = {addAccess,     addAppChooser,   addBackground,    addFileChooser,
                                         addGlobalShortcuts, addInhibit, addNotification, addPrint,
-                                        addRemoteDesktop, addScreenCast, addScreenshot,  addSettings};
+                                        addRemoteDesktop, addScreenCast, addScreenSaver, addScreenshot,
+                                        addSettings};
     for (Adder add : kInterfaces) {
         int r = add(*this);
         if (r < 0) return r;
@@ -40,8 +41,12 @@ int Portal::start() {
 }
 
 int Portal::addInterface(const char* interface, const sd_bus_vtable* vtable, void* userdata) {
+    return addInterfaceAt(kObjectPath, interface, vtable, userdata);
+}
+
+int Portal::addInterfaceAt(const char* path, const char* interface, const sd_bus_vtable* vtable, void* userdata) {
     sd_bus_slot* slot = nullptr;
-    int r = sd_bus_add_object_vtable(bus_, &slot, kObjectPath, interface, vtable, userdata);
+    int r = sd_bus_add_object_vtable(bus_, &slot, path, interface, vtable, userdata);
     if (r >= 0) slots_.push_back(slot);
     return r;
 }

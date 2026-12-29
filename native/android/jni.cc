@@ -43,7 +43,7 @@ bool gHasStylus = false;
 
 struct Callbacks {
     jmethodID mapped, changed, unmapped, request, drag, sized, cursor, lock, trayItem, trayRemoved, clipboard, textInput,
-        inputPanel, dragStart, keyMonitor, clientPid, displayRequest;
+        inputPanel, dragStart, keyMonitor, clientPid, displayRequest, idleInhibit;
 } gCallbacks;
 
 JNIEnv* envForThisThread() {
@@ -253,6 +253,12 @@ public:
     void onInputPanel(WindowId window, bool isShown) override {
         JNIEnv* env = envForThisThread();
         env->CallStaticVoidMethod(gClass, gCallbacks.inputPanel, jint(window), jboolean(isShown));
+        clearException(env);
+    }
+
+    void onWindowIdleInhibit(WindowId window, bool isInhibited) override {
+        JNIEnv* env = envForThisThread();
+        env->CallStaticVoidMethod(gClass, gCallbacks.idleInhibit, jint(window), jboolean(isInhibited));
         clearException(env);
     }
 
@@ -761,6 +767,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gCallbacks.dragStart = env->GetStaticMethodID(gClass, "onDragStart", "(I[B[B[B[IIIIIIIF)V");
     gCallbacks.keyMonitor = env->GetStaticMethodID(gClass, "onKeyMonitor", "([BZIIII)V");
     gCallbacks.inputPanel = env->GetStaticMethodID(gClass, "onInputPanel", "(IZ)V");
+    gCallbacks.idleInhibit = env->GetStaticMethodID(gClass, "onWindowIdleInhibit", "(IZ)V");
     if (env->RegisterNatives(gClass, kMethods, jint(sizeof kMethods / sizeof kMethods[0])) != 0) return JNI_ERR;
     if (!registerScreenCast(env)) ALOGW("screen cast: ScreenCastNative not registered");
     return JNI_VERSION_1_6;

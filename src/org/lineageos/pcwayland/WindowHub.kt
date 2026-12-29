@@ -38,6 +38,8 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         var pendingFullscreen: WindowRequest? = null,
         // The display xdg_toplevel.set_fullscreen named, until the full screen request that goes with it is handled.
         var pendingDisplay: Int? = null,
+        // A zwp_idle_inhibitor_v1 holds the screen on while the window is shown; kept for an Activity that comes later.
+        var isIdleInhibited: Boolean = false,
         // Set from a user close until the client answers (unmaps, or opens a dialog of its own, like a save prompt).
         var closeWatch: Runnable? = null,
     )
@@ -261,6 +263,15 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
 
     /** The home of the container the window's app runs in: where the shared storage is for it. */
     fun homeOf(window: Int): String = AppCatalog(context).homeOfAppId(records[window]?.appId.orEmpty())
+
+    override fun onWindowIdleInhibit(window: Int, isInhibited: Boolean) {
+        val record = records[window] ?: return
+        record.isIdleInhibited = isInhibited
+        record.activity?.setIdleInhibited(isInhibited)
+    }
+
+    /** Whether a Linux app of [window] asked the screen to stay on (zwp_idle_inhibitor_v1). */
+    fun isIdleInhibited(window: Int): Boolean = records[window]?.isIdleInhibited ?: false
 
     override fun onInputPanel(window: Int, isShown: Boolean) {
         records[window]?.activity?.view?.onInputPanel(isShown)

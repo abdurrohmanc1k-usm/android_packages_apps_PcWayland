@@ -167,6 +167,8 @@ public:
     virtual void onTextInput(WindowId, const TextInputReport&) {}
     // zwp_text_input_v3.show_input_panel and hide_input_panel: the on-screen keyboard.
     virtual void onInputPanel(WindowId, bool /*isShown*/) {}
+    // zwp_idle_inhibitor_v1: a surface of the mapped window asks the screen to stay on (true), or no longer does.
+    virtual void onWindowIdleInhibit(WindowId, bool /*isInhibited*/) {}
 };
 
 }  // namespace pcwl

@@ -7,6 +7,7 @@
 #include <ctime>
 
 #include "wl/activation.h"
+#include "wl/idle_inhibit.h"
 #include "wl/dmabuf.h"
 #include "wl/dnd.h"
 #include "wl/outputs.h"
@@ -85,6 +86,7 @@ Server::Server(Scene& scene, ServerConfig config)
     seat_ = std::make_unique<Seat>(*this);
     dmabuf_ = std::make_unique<Dmabuf>(*this);
     activation_ = std::make_unique<Activation>(*this);
+    idleInhibit_ = std::make_unique<IdleInhibit>(*this);
     tray_ = std::make_unique<Tray>(*this);
     primarySelection_ = std::make_unique<PrimarySelection>(*this);
     dnd_ = std::make_unique<Dnd>(*this);
@@ -101,6 +103,7 @@ Server::~Server() {
     dnd_.reset();
     primarySelection_.reset();
     tray_.reset();
+    idleInhibit_.reset();
     activation_.reset();
     dmabuf_.reset();
     seat_.reset();
@@ -128,6 +131,7 @@ void Server::addWindow(Window* window) { windows_[window->id()] = window; }
 
 void Server::removeWindow(Window* window) {
     windows_.erase(window->id());
+    idleInhibit_->onWindowGone(window->id());
     std::erase(presentQueue_, window->id());
 }
 
@@ -141,12 +145,14 @@ void Server::onSurfaceCreated(Surface& surface) { surfaces_.push_back(&surface);
 void Server::onSurfaceCommitted(Surface& surface) {
     Window* window = surface.window();
     if (window && window->isPresentable()) schedulePresent(*window);
+    idleInhibit_->refresh();
 }
 
 void Server::onSurfaceDestroyed(Surface& surface) {
     std::erase(surfaces_, &surface);
     outputs_->onSurfaceGone(surface);
     seat_->onSurfaceGone(surface);
+    idleInhibit_->onSurfaceGone(surface);
     Window* window = surface.window();
     if (window && window->isPresentable()) schedulePresent(*window);
 }

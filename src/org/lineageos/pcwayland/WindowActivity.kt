@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import org.lineageos.pcwayland.core.Bounds
 import org.lineageos.pcwayland.core.KeymapTable
 import org.lineageos.pcwayland.core.WindowPlacement
@@ -44,6 +45,7 @@ open class WindowActivity : Activity() {
         }
         view = WaylandView(this, window).also { setContentView(it) }
         hub.attach(window, this)
+        setIdleInhibited(hub.isIdleInhibited(window))
         updateTaskDescription()
     }
 
@@ -157,6 +159,13 @@ open class WindowActivity : Activity() {
             WindowRequest.ACTIVATE to ::moveTaskToFront,
         )
         handlers.getValue(request)()
+    }
+
+    /** The screen stays on while a surface of the window holds an idle inhibitor (a video plays). */
+    fun setIdleInhibited(isInhibited: Boolean) {
+        val flags = getWindow()
+        if (isInhibited) flags.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else flags.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     // What the client asked while its Activity was not up yet: the display set_fullscreen named, then the request.

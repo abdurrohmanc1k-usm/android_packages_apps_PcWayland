@@ -40,6 +40,8 @@ object NativeCompositor {
         // for the on-screen keyboard to show or hide.
         fun onTextInput(window: Int, field: TextFieldReport) {}
         fun onInputPanel(window: Int, isShown: Boolean) {}
+        // A surface of the window holds a zwp_idle_inhibitor_v1 (a video is playing): the screen stays on.
+        fun onWindowIdleInhibit(window: Int, isInhibited: Boolean) {}
 
         // A Linux app started a drag in the window: [types] it offers (Wayland MIME types), and the text and
         // the file list (text/uri-list) it gave, which an Android app that takes the drop receives.
@@ -146,6 +148,9 @@ object NativeCompositor {
 
     @JvmStatic
     fun onInputPanel(window: Int, isShown: Boolean) = onMain { onInputPanel(window, isShown) }
+
+    @JvmStatic
+    fun onWindowIdleInhibit(window: Int, isInhibited: Boolean) = onMain { onWindowIdleInhibit(window, isInhibited) }
 
     @JvmStatic
     fun onKeyMonitor(container: ByteArray, isReleased: Boolean, state: Int, keysym: Int, unichar: Int, keycode: Int) =

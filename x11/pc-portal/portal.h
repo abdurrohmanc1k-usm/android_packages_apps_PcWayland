@@ -54,6 +54,8 @@ public:
 
     // The interfaces' share (one file each).
     int addInterface(const char* interface, const sd_bus_vtable* vtable, void* userdata);
+    // The same at another object path (org.freedesktop.ScreenSaver lives at two).
+    int addInterfaceAt(const char* path, const char* interface, const sd_bus_vtable* vtable, void* userdata);
     void onAndroid(const std::string& type, AndroidHandler handler) { handlers_[type] = std::move(handler); }
     // Run on every new hello: what Android forgot with the last connection goes again.
     void onAndroidReady(std::function<void()> handler) { readyHandlers_.push_back(std::move(handler)); }
@@ -138,8 +140,12 @@ int addNotification(Portal& portal);
 int addPrint(Portal& portal);
 int addRemoteDesktop(Portal& portal);
 int addScreenCast(Portal& portal);
+int addScreenSaver(Portal& portal);
 int addScreenshot(Portal& portal);
 int addSettings(Portal& portal);
+
+// The line Android takes as a wake lock (BRIDGE.md portal.inhibit): shared by the portal's Inhibit and the ScreenSaver's.
+std::string buildInhibitLine(uint64_t id, bool isIdle, bool isSuspend, const char* appId, const char* reason);
 
 // a{sv} options: each key with a reader runs it (the message at the value's variant); the others are skipped.
 using OptionReaders = std::map<std::string, std::function<int(sd_bus_message* m)>>;

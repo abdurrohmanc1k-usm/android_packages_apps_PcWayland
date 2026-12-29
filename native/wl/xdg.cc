@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 
+#include "wl/idle_inhibit.h"
 #include "wl/input_method.h"
 #include "wl/outputs.h"
 #include "wl/seat.h"
@@ -641,6 +642,7 @@ void XdgToplevel::onUnmapped() {
     window_->hasAnnounced = false;
     window_->isAttached = false;
     xdg_->server().scene().onWindowUnmapped(window_->id());
+    xdg_->server().idleInhibit().onWindowGone(window_->id());
 }
 
 // Only once the client has acked the newest configure and that one carried the window's current size:

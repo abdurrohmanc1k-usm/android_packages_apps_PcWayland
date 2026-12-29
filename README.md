@@ -771,9 +771,11 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   - The questions (Access, ScreenCast, GlobalShortcuts, RemoteDesktop) are application overlays over the desktop: `PortalActivity` itself is a
     transparent task outside the desk, and a Linux window opened at the same time (OBS's source properties) would
     cover it.
-  - **AppChooser**: without a dialog, the bundle's `capivaos-android.desktop` ("Android", `xdg-open`) when it is
-    offered or nothing is, else the first app offered. With that entry `OpenURI` opens links and files in Android
-    when no Linux app is the default, as `xdg-open` does.
+  - **AppChooser**: Android shows the apps `OpenURI` offers, by the Name of their desktop files (in the session's
+    language), the last one chosen first; the person taps one, and Back cancels. The bundle's `capivaos-android.desktop`
+    ("Android", `xdg-open`) is one of them when it is offered, so a link or file can open in Android when no Linux
+    app is the default. With nothing offered, or when Android does not answer the bridge, the answer is that
+    entry, else the first app offered. `UpdateChoices` is ignored: the list is the one the dialog opened with.
 - **Secret** needs gnome-keyring in the distro (`dnf install gnome-keyring`): its keyring is created and
   unlocked through its own prompt the first time. Apps outside Flatpak use the keyring directly
   (`org.freedesktop.secrets`), not the portal.

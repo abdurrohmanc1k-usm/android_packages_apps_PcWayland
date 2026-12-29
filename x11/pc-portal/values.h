@@ -29,7 +29,11 @@ std::string fileUriOf(const std::string& path);
 // The Settings portal's namespace filter: none or "" takes all, "a.b.*" takes a prefix, else exact names.
 bool isNamespaceWanted(const std::vector<std::string>& wanted, const std::string& space);
 
-// The AppChooser answer without a dialog: Android's entry when offered (or nothing is), else the first.
+// The Name of a desktop file's [Desktop Entry]: Name[<locale>], Name[<language>], then Name; empty when it has none.
+// `locale` is POSIX's ("pt_BR.UTF-8", "pt_BR@euro", "pt", or empty).
+std::string parseDesktopName(const std::string& text, const std::string& locale);
+
+// The AppChooser answer when Android cannot be asked: Android's entry when offered (or nothing is), else the first.
 std::string chooseApplication(const std::vector<std::string>& choices);
 
 }  // namespace pcportal

@@ -31,7 +31,7 @@ import kotlin.reflect.KClass
 /**
  * What a Linux app asked through the portal and the person answers in Android ([LinuxPortal]): the document
  * picker (open files or a folder, save a file), a permission question, sharing the screen, global shortcuts, typing
- * into Linux windows, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
+ * into Linux windows, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
  */
 class PortalActivity : Activity() {
     private val portal get() = (application as WaylandApp).portal
@@ -47,6 +47,7 @@ class PortalActivity : Activity() {
         PortalRequest.ScreenCastStart::class to ::askToShare,
         PortalRequest.ShortcutsBind::class to ::askForShortcuts,
         PortalRequest.RemoteStart::class to ::askToType,
+        PortalRequest.ChooseApp::class to { chooseApp(it.request as PortalRequest.ChooseApp) },
         PortalRequest.PickColor::class to ::pickColor,
         PortalRequest.Print::class to { print(it.request as PortalRequest.Print, it.printFile) },
     )
@@ -119,6 +120,19 @@ class PortalActivity : Activity() {
             .setMessage(listOf(request.subtitle, request.body).filter { it.isNotBlank() }.joinToString("\n\n"))
             .setPositiveButton(request.grantLabel.ifEmpty { getString(R.string.portal_access_grant) }) { _, _ -> answer(true) }
             .setNegativeButton(request.denyLabel.ifEmpty { getString(R.string.portal_access_deny) }) { _, _ -> answer(false) }
+            .setOnDismissListener { finish() }
+            .showOnTop()
+    }
+
+    // The apps AppChooser offers, by name: one tap picks it; dismissing cancels.
+    private fun chooseApp(request: PortalRequest.ChooseApp) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.portal_choose_app)
+            .setItems(request.choices.map { it.name }.toTypedArray()) { _, which ->
+                isAnswered = true
+                portal.onPicked(token, request.choices[which].id)
+            }
+            .setNegativeButton(R.string.portal_access_cancel) { _, _ -> }
             .setOnDismissListener { finish() }
             .showOnTop()
     }

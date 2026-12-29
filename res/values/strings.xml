@@ -68,4 +68,6 @@
     <string name="remote_stop">Stop</string>
     <string name="portal_pick_color_failed">Could not pick a color. Try again.</string>
     <string name="portal_pick_color_hint">Tap the color you want.</string>
+    <string name="portal_choose_app">Open with</string>
+    <string name="portal_access_cancel">Cancel</string>
 </resources>

@@ -61,6 +61,9 @@ data class ShortcutBinding(
     }
 }
 
+/** An app of AppChooser's list: its desktop file id and the name the person reads. */
+data class AppChoice(val id: String, val name: String)
+
 /** What a container's pc-portal asked for; [id] is pc-portal's, unique on its connection. */
 sealed interface PortalRequest {
     val id: Long
@@ -87,6 +90,12 @@ sealed interface PortalRequest {
 
     /** The eyedropper: the person taps a pixel of the display's picture (Screenshot's PickColor). */
     data class PickColor(override val id: Long) : PortalRequest
+
+    /**
+     * AppChooser: the person picks one of [choices] (the last one chosen, [lastChoice], first). The answer is the
+     * chosen id.
+     */
+    data class ChooseApp(override val id: Long, val appId: String, val choices: List<AppChoice>) : PortalRequest
 
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String) : PortalRequest
@@ -139,6 +148,7 @@ sealed interface PortalRequest {
     companion object {
         private const val MAX_TYPES = 32
         private const val MAX_SAVE_FILES = 64
+        private const val MAX_CHOICES = 64
         private const val MAX_TEXT_CHARS = 1000
         private const val MAX_APP_ID_CHARS = 255
         private val HOME = Regex("/home/[a-z_][a-z0-9_.-]{0,31}|" + Regex.escape(OpenWith.ANDROID_STORAGE))
@@ -157,6 +167,9 @@ sealed interface PortalRequest {
                 homeOf(m)?.let { SaveFiles(id, it, titleOf(m), names) }?.takeIf { names.isNotEmpty() }
             },
             "screenshot" to { m, id -> homeOf(m)?.let { Screenshot(id, it) } },
+            "choose_app" to { m, id ->
+                ChooseApp(id, appIdOf(m), choicesOf(m)).takeIf { it.choices.isNotEmpty() }
+            },
             "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },
@@ -205,6 +218,15 @@ sealed interface PortalRequest {
             return stringsOf(message, "ids").mapIndexedNotNull { i, id ->
                 ShortcutWish(id, descriptions.getOrElse(i) { "" }, triggers.getOrElse(i) { "" }).takeIf { id.isNotEmpty() }
             }.distinctBy { it.id }.take(Portal.MAX_SHORTCUTS)
+        }
+
+        // ids and names side by side; the last choice goes first, and a nameless app is shown by its id.
+        private fun choicesOf(message: BridgeMessage): List<AppChoice> {
+            val names = stringsOf(message, "names")
+            val last = textOf(message, "last_choice")
+            return stringsOf(message, "choices").mapIndexedNotNull { i, id ->
+                AppChoice(id, names.getOrElse(i) { "" }.ifEmpty { id }).takeIf { id.isNotEmpty() }
+            }.distinctBy { it.id }.take(MAX_CHOICES).sortedByDescending { it.id == last }
         }
 
         private fun textOf(message: BridgeMessage, key: String) = message.string(key).orEmpty().take(MAX_TEXT_CHARS)

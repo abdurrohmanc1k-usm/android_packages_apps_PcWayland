@@ -85,6 +85,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.Screenshot::class to { peer, request, _ ->
             worker.execute { saveScreenshot(peer, request as PortalRequest.Screenshot) }
         },
+        PortalRequest.ChooseApp::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
         PortalRequest.PickColor::class to { peer, request, _ -> worker.execute { pickColor(peer, request) } },
         PortalRequest.Inhibit::class to { peer, request, _ -> inhibit(peer, request as PortalRequest.Inhibit) },
         PortalRequest.Uninhibit::class to { peer, request, _ -> wakeLocks.remove(peer to request.id)?.release() },
@@ -132,6 +133,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     // The member of portal.response that a request's picked value goes in (onPicked).
     private val pickKeys: Map<KClass<out PortalRequest>, String> = mapOf(
         PortalRequest.PickColor::class to "color",
+        PortalRequest.ChooseApp::class to "choice",
     )
 
     // Paths of what the picker gave, per request kind; an empty list when none is in the shared home.

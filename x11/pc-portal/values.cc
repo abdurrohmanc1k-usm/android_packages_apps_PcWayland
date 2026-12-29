@@ -118,6 +118,38 @@ bool isNamespaceWanted(const std::vector<std::string>& wanted, const std::string
     });
 }
 
+namespace {
+
+// "pt_BR.UTF-8" -> "pt_BR"; "pt_BR@euro" -> "pt_BR".
+std::string localeWithoutEncoding(const std::string& locale) { return locale.substr(0, locale.find_first_of(".@")); }
+
+}  // namespace
+
+std::string parseDesktopName(const std::string& text, const std::string& locale) {
+    std::string full = localeWithoutEncoding(locale);
+    std::string language = full.substr(0, full.find('_'));
+    std::map<std::string, std::string> names;
+    bool isEntry = false;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? text.size() : end + 1;
+        if (!line.empty() && line[0] == '[') isEntry = line == "[Desktop Entry]";
+        if (!isEntry || line.compare(0, 4, "Name") != 0) continue;
+        size_t equals = line.find('=');
+        if (equals == std::string::npos || line.find_first_not_of(' ', 4) == std::string::npos) continue;
+        std::string key = line.substr(0, equals);
+        key.erase(key.find_last_not_of(' ') + 1);
+        names[key] = line.substr(equals + 1);
+    }
+    for (const std::string& key : {"Name[" + full + "]", "Name[" + language + "]", std::string("Name")}) {
+        auto found = names.find(key);
+        if (found != names.end() && !found->second.empty()) return found->second;
+    }
+    return "";
+}
+
 std::string chooseApplication(const std::vector<std::string>& choices) {
     bool hasAndroid = std::find(choices.begin(), choices.end(), kAndroidAppId) != choices.end();
     if (hasAndroid || choices.empty()) return kAndroidAppId;

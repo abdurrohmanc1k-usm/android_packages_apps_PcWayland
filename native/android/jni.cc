@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "android/camera.h"
 #include "android/compositor.h"
 #include "android/egl_formats.h"
 #include "android/presenter.h"
@@ -852,5 +853,6 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gCallbacks.popupArea = env->GetStaticMethodID(gClass, "onPopupArea", "(II[IZ)V");
     if (env->RegisterNatives(gClass, kMethods, jint(sizeof kMethods / sizeof kMethods[0])) != 0) return JNI_ERR;
     if (!registerScreenCast(env)) ALOGW("screen cast: ScreenCastNative not registered");
+    if (!registerCamera(env)) ALOGW("camera: CameraNative not registered");
     return JNI_VERSION_1_6;
 }

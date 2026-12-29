@@ -33,20 +33,8 @@ constexpr uint32_t kCursorFormat = 'A' | 'B' << 8 | '2' << 16 | '4' << 24;
 // pc-screencast takes no bigger bitmap (its cursor meta holds 64 x 64).
 constexpr uint32_t kCursorMaxSide = 64;
 
-struct CastMessage {
-    uint32_t type;
-    uint32_t slot;
-    uint32_t width;
-    uint32_t height;
-    uint32_t format;
-    uint32_t planes;
-    uint64_t modifier;
-    uint32_t strides[kMaxPlanes];
-    uint32_t offsets[kMaxPlanes];
-    uint64_t sequence;
-    uint64_t timeNs;
-};
-static_assert(sizeof(CastMessage) == 80, "the cast socket's message is 80 bytes on both sides");
+// CastMessage is screencast.h's: the camera socket (camera.cc) speaks it too.
+static_assert(kMaxPlanes == kCastMaxPlanes);
 static_assert(kMaxPlanes == DRV_MAX_PLANES);
 
 // A droppable message (the pointer's place) is never waited for: a container that reads slowly misses some.
@@ -177,6 +165,10 @@ const JNINativeMethod kMethods[] = {
 };
 
 }  // namespace
+
+bool sendCastMessage(int socket, const CastMessage& message, const int* fds, uint32_t count) {
+    return count <= kMaxPlanes && sendMessage(socket, message, fds, count);
+}
 
 bool registerScreenCast(JNIEnv* env) {
     jclass local = env->FindClass(kClassName);

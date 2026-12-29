@@ -35,6 +35,9 @@ class WaylandApp : Application() {
     /** Each container's microphone choice, and the one question for "ask". */
     val micAccess by lazy { MicAccess(this) }
 
+    /** The containers' cameras: Android's cameras for pc-camera's PipeWire nodes (another service of the bridge). */
+    val camera by lazy { LinuxCamera(this) }
+
     override fun onCreate() {
         super.onCreate()
         windows = WindowHub(this)

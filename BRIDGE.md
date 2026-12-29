@@ -33,7 +33,8 @@ gives its index among the line's fds (`"fd":0`). Files are read with `pread` fro
 its offset with the sender). More than 16 files received without lines to take them closes the connection.
 
 Both sides send files. Clients send pictures (sealed memfds), the PDF of a print request and the attachments of an email draft; Android sends the
-cast socket of a screen cast (`portal.response` to `portal.screencast_start`). Android sets the files on the
+cast socket of a screen cast (`portal.response` to `portal.screencast_start`) and the camera socket of a camera
+stream (`camera.started`). Android sets the files on the
 socket for the one write of the line (`LocalSocket.setFileDescriptorsForSend`, cleared after it); clients read
 with `recvmsg` (`MSG_CMSG_CLOEXEC`) and keep the files in order until a line takes them, as Android does.
 
@@ -154,6 +155,7 @@ Sent after hello and whenever one changes: the Settings portal's `org.freedeskto
 | `portal.pick_color` | `app_id` | the display's capture frozen over the desktop; the person taps a pixel | none; `color`, `#rrggbb` (1 when cancelled) |
 | `portal.print` | `title`, `fd` 0, `fds` 1: the PDF | Android's print dialog | none (1 when nothing was printed) |
 | `portal.access` | `app_id`, `title`, `subtitle`, `body`, `grant_label`, `deny_label` | a dialog; empty labels are Android's | none (0 granted, 1 denied) |
+| `portal.camera_access` | `app_id` | the container's camera answer (service `camera`): kept, or asked once in a dialog and kept | none (0 allowed, 1 not) |
 | `portal.inhibit` | `idle`, `suspend`, `app_id`, `reason` | a wake lock: the screen stays on for `idle`, the device awake for `suspend` only | no answer |
 | `portal.screencast_start` | `app_id`, `display` (optional: a display id the app named; without it the dialog lists the displays), `cursor_mode` (`hidden` when absent, `embedded`, `metadata`), `persist_mode` (0, 1 or 2), `restore_token` (what Android answered last time, may be empty) | a dialog (display to pick, "do not ask again" when `persist_mode` is above 0 and `app_id` is not empty); on yes, the display mirrored for the container (see "The cast socket"). A `restore_token` that is the app's remembered share, for a display that is still there, skips the dialog | none; `width`, `height`, `cursor_mode`, `restore_token`, `persist_mode` and the cast socket (`fds` 1) when 0 |
 | `portal.screencast_stop` | the `id` of the start | ends that cast; a dialog still open for it starts nothing | no answer |
@@ -251,6 +253,61 @@ struct Message {
 
 Android ends the cast by shutting the socket down (the notification's Stop, `portal.screencast_stop`, the end of
 the bridge connection); pc-screencast then ends, and pc-portal tells the app that the session closed.
+
+## Service `camera`
+
+`x11/pc-camera` publishes Android's cameras as PipeWire camera nodes in the container's PipeWire (`src/LinuxCamera.kt`,
+`src/CameraSession.kt`, `core/Camera.kt`). Android lists its cameras; pc-camera asks for one while a consumer streams
+its node, and Android opens it only then, once the container may use the camera.
+
+### Android to client: `camera.added`, `camera.removed`
+
+`{"type":"camera.added","camera":"0","name":"Front camera","widths":[1280,1920,640],"heights":[720,1080,480],"rates":[30,30,30]}`
+
+- Sent for every camera after hello, then for each camera that comes or changes (a USB camera plugged in).
+  `camera` is Camera2's id. `name` is what the apps show: "Front camera", "Back camera", "USB camera <product>" (the
+  USB product name when there is one USB camera), numbered when two share a name; in Android's language.
+- `widths`, `heights`, `rates`, side by side: the sizes the camera gives in YUV_420_888 and the fastest rate of each
+  (from its minimum frame duration, within its AE target ranges), at most 16, the one nearest 1280x720 first and those
+  above 1920x1080 last.
+- `{"type":"camera.removed","camera":"0"}`: the camera went (unplugged). Its stream, if one runs, has ended already.
+
+### Client to Android: `camera.start`, `camera.stop`
+
+`{"type":"camera.start","camera":"0","stream":3,"width":1280,"height":720,"fps":30}`: open the camera at a listed
+size. `stream` is pc-camera's, above 0 and unique on the connection. `fps` is held to the size's fastest; Android sets
+the AE target range that ends at it (the steadiest), else the lowest that reaches it.
+
+`{"type":"camera.stop","stream":3}`: the stream is over; the camera closes. A stop that comes while its start waits
+for the person's answer cancels it.
+
+Before the first start of a container, Android asks the person whether its Linux apps may use the camera, and keeps
+the answer for the container (`LinuxCameraAccess`, per Android user; the Camera portal's question, `portal.camera_access`,
+is the same answer). A connection runs 4 streams at most, and one per camera: a newer start of the same camera
+replaces the older. Another container that opens the same camera takes it (Camera2 gives it to the newest).
+
+### Android to client: `camera.started`, `camera.failed`
+
+- `{"type":"camera.started","camera":"0","stream":3,"width":1280,"height":720,"fps":30,"fds":1}`: the camera opens,
+  and the line carries the camera socket.
+- `{"type":"camera.failed","camera":"0","stream":3}`: refused by the person, an unknown camera or size, or too many
+  streams. pc-camera asks again only when its consumer stops and starts again, or takes another format.
+
+### The camera socket
+
+A `SOCK_SEQPACKET` socketpair per stream; the messages are the cast socket's (the same 80 bytes, the same types), with
+NV12 buffers in memfds:
+
+- `buffer`: once per buffer of Android's pool (3 at most), before its first frame: one fd (a memfd of one frame),
+  `format` DRM's NV12, `planes` 2 (both in that fd), `strides[0]` and `strides[1]` the width rounded up to even,
+  `offsets[0]` 0 and `offsets[1]` the stride times the height, `modifier` 0.
+- `frame`: the slot holds the newest frame, `time_ns` its CLOCK_MONOTONIC when Android copied it.
+- `release`: the client is done with the slot (it copied the frame or dropped it). A frame that finds every slot with
+  the client is dropped by Android.
+
+Android ends the stream by shutting the socket down: `camera.stop`, the camera's notification's Stop, the person
+blocking the camera for the container, the camera unplugged, taken by another app or failing, the end of the bridge
+connection. The client closing its end stops the camera too.
 
 ## Service `mpris`
 
@@ -357,6 +414,9 @@ ends it removes them all, and pc-audio unloads their modules.
    for its container; `onMessage` gets each line and its files on the connection's thread.
 2. Its messages here, under its own section, `"<service>.<verb>"`.
 3. A client that says hello with the service and waits for it in the answer.
+
+Clients today: `pc-notifications` (`notifications`), `pc-portal` and `pc-cups-backend` (`portal`), `pc-a11y` (`a11y`),
+`pc-mpris` (`mpris`), `pc-audio` (`audio`), `pc-camera` (`camera`).
 
 Planned: `open`, the requests of the bundle's `xdg-open` (today a FIFO, `/run/pc-wayland/open`, see the
 README's "Opening links and files"), as `{"type":"open.request","home":"/home/u","target":"https://..."}`

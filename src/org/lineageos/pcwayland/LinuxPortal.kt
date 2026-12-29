@@ -51,6 +51,8 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     /**
      * A request the person answers in [PortalActivity]; [printFile] is the PDF of a print request, [shortcutPlan] what a
      * bind request asks for, [screen] the picture of the display a color is picked from, [picture] the file a wallpaper is set from.
+     * [onAnswer] takes the answer of a question asked for Android itself (the camera): the button chosen, or null when
+     * the question went without one.
      */
     class Waiting(
         val peer: BridgePeer,
@@ -59,6 +61,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         val shortcutPlan: LinuxShortcuts.Plan? = null,
         val screen: Bitmap? = null,
         val picture: File? = null,
+        val onAnswer: ((Boolean?) -> Unit)? = null,
     ) {
         /** A screen share: the display the person picked and whether they asked to remember it (PortalActivity). */
         @Volatile
@@ -141,6 +144,11 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
             remote.stop(peer, request.id)
             waiting.entries.removeIf { it.value.peer == peer && it.value.request.id == request.id }
         },
+        PortalRequest.CameraAccess::class to { peer, request, _ ->
+            app.camera.access.ask(peer, (request as PortalRequest.CameraAccess).appId) { isAllowed ->
+                answer(peer, request.id, responseOf(isAllowed, Portal.RESPONSE_CANCELLED))
+            }
+        },
     )
 
     // What a "yes" in PortalActivity starts, by request kind; the others are answered with it at once.
@@ -193,7 +201,9 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         wakeLocks.keys.filter { it.first == peer }.forEach { wakeLocks.remove(it)?.release() }
         casts.keys.filter { it.first == peer }.forEach { casts.remove(it)?.stop() }
         if (peers.none { it.container == peer.container }) castGrants.onSessionEnded(peer.container)
-        waiting.entries.removeIf { it.value.peer == peer }
+        waiting.entries.filter { it.value.peer == peer }.forEach { (token, entry) ->
+            if (waiting.remove(token, entry)) entry.onAnswer?.invoke(null)
+        }
         shortcuts.onDisconnected(peer)
         remote.onDisconnected(peer)
         location.onDisconnected(peer)
@@ -235,9 +245,13 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         entry.peer.send(PortalReplies.picked(entry.request.id, key, value))
     }
 
-    /** PortalActivity: the person's answer to a question, or how a print request ended. */
+    /**
+     * PortalActivity: the person's answer to a question, or how a print request ended. A question asked for Android
+     * itself that ends here was not answered by a button (dismissed, or it could not be shown).
+     */
     fun onAnswered(token: String, isDone: Boolean) {
         val entry = waiting.remove(token) ?: return
+        entry.onAnswer?.let { return it(null) }
         entry.printFile?.delete()
         entry.screen?.recycle()
         if (entry.request !is PortalRequest.Wallpaper || !isDone) entry.picture?.delete()
@@ -245,6 +259,18 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         refusals[entry.request::class]?.takeIf { !isDone }?.let { return it(entry) }
         answer(entry, responseOf(isDone, Portal.RESPONSE_CANCELLED))
     }
+
+    /** PortalActivity: the button the person chose for a question asked for Android itself ([Waiting.onAnswer]). */
+    fun onChosen(token: String, isAllowed: Boolean) {
+        waiting.remove(token)?.onAnswer?.invoke(isAllowed)
+    }
+
+    /**
+     * LinuxCameraAccess: may the Linux apps of [peer]'s container use the camera? [onAnswer] gets the button, or null
+     * when the question went without one. [appId] is the asking app's, when the portal knows it.
+     */
+    fun askCamera(peer: BridgePeer, appId: String, onAnswer: (Boolean?) -> Unit) =
+        waitFor(Waiting(peer, PortalRequest.CameraAccess(CAMERA_QUESTION_ID, appId), onAnswer = onAnswer))
 
     /** The Stop of a screen cast's notification. */
     fun stopCast(serial: Int) {
@@ -587,6 +613,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         const val ATTACHMENT_NAME = "attachment"
         const val PDF_HEAD = 8
         const val MAX_PRINT_BYTES = 512L shl 20
+        const val CAMERA_QUESTION_ID = 0L // never sent: the answer goes to Waiting.onAnswer
 
         @Suppress("DEPRECATION")
         val WAKE_LEVELS = mapOf(true to PowerManager.SCREEN_BRIGHT_WAKE_LOCK, false to PowerManager.PARTIAL_WAKE_LOCK)

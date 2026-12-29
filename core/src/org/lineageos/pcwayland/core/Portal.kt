@@ -245,6 +245,12 @@ sealed interface PortalRequest {
         override val parentWindow: String = "",
     ) : PortalRequest
 
+    /**
+     * The Camera portal's question (xdg-desktop-portal asks it through Access): answered with the container's camera
+     * answer, which Android asks for once per container and keeps (LinuxCameraAccess).
+     */
+    data class CameraAccess(override val id: Long, val appId: String) : PortalRequest
+
     companion object {
         private const val MAX_TYPES = 32
         private const val MAX_SAVE_FILES = 64
@@ -314,6 +320,7 @@ sealed interface PortalRequest {
                 (keysym ?: m.long("keycode"))?.let { RemoteKey(id, it.toInt(), keysym != null, m.flag("pressed")) }
             },
             "remote_stop" to { _, id -> RemoteStop(id) },
+            "camera_access" to { m, id -> CameraAccess(id, appIdOf(m)) },
             "access" to { m, id ->
                 Access(
                     id, titleOf(m), textOf(m, "subtitle"), textOf(m, "body"), textOf(m, "deny_label"), textOf(m, "grant_label"),

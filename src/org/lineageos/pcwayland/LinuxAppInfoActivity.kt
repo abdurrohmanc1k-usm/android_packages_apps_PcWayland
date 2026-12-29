@@ -14,7 +14,8 @@ import org.lineageos.pcwayland.core.LinuxPackages
  * "App info" of a Linux app (README, "Uninstalling"): Launcher3 opens this instead of PcWayland's own Android
  * app info. Shows the container, the desktop entry and the package with its version (asked from the
  * container's package manager), and opens or uninstalls the app. Global shortcuts of the container's apps, when
- * there are some, open LinuxShortcutsActivity; the screen shares they may repeat, ScreenCastGrantsActivity.
+ * there are some, open LinuxShortcutsActivity; the screen shares they may repeat, ScreenCastGrantsActivity. Once the
+ * container was asked about the camera, a button gives it the other answer (LinuxCameraAccess).
  */
 class LinuxAppInfoActivity : Activity() {
     private val waylandApp get() = application as WaylandApp
@@ -46,12 +47,24 @@ class LinuxAppInfoActivity : Activity() {
             visibility = if (waylandApp.portal.shortcuts.bindingsOf(container, null).isNotEmpty()) View.VISIBLE else View.GONE
             setOnClickListener { startActivity(LinuxShortcutsActivity.intentOf(this@LinuxAppInfoActivity, container)) }
         }
+        showCamera(findViewById(R.id.camera))
         findViewById<Button>(R.id.screencasts).apply {
             val container = entry.app.container
             visibility = if (waylandApp.portal.castGrants.of(container).isNotEmpty()) View.VISIBLE else View.GONE
             setOnClickListener { startActivity(ScreenCastGrantsActivity.intentOf(this@LinuxAppInfoActivity, container)) }
         }
         if (LinuxPackages.canUninstall(entry.app)) loadPackage()
+    }
+
+    private fun showCamera(button: Button) {
+        val container = entry.app.container
+        val decision = waylandApp.camera.access.decisionOf(container)
+        button.visibility = if (decision != null) View.VISIBLE else View.GONE
+        button.setText(CAMERA_LABELS.getValue(decision == true))
+        button.setOnClickListener {
+            waylandApp.camera.access.setDecision(container, decision != true)
+            showCamera(button)
+        }
     }
 
     private fun loadPackage() {
@@ -76,5 +89,10 @@ class LinuxAppInfoActivity : Activity() {
             getString(R.string.app_info_command) to app.argv.joinToString(" "),
         )
         details.text = rows.joinToString("\n") { (label, value) -> "$label: $value" }
+    }
+
+    private companion object {
+        // By whether the container may use the camera now: the button gives the other answer.
+        val CAMERA_LABELS = mapOf(true to R.string.app_info_camera_block, false to R.string.app_info_camera_allow)
     }
 }

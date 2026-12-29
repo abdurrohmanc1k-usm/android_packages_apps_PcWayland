@@ -14,7 +14,7 @@ dnf -y -q install xwayland-satellite xkbcomp xkeyboard-config dbus-daemon >/dev/
 dnf -y -q install mesa-dri-drivers mesa-libEGL mesa-libgbm libglvnd-egl >/dev/null
 # pc-tray (sd-bus and a Wayland client), pc-tray-x11 (xcb), pc-notifications, pc-mpris and pc-portal (sd-bus).
 dnf -y -q install gcc-c++ make pkgconf-pkg-config systemd-devel wayland-devel libxcb-devel >/dev/null
-# pc-screencast and pc-audio (PipeWire clients): libpipewire, its client modules, SPA's plugins and client.conf.
+# pc-screencast, pc-camera and pc-audio (PipeWire clients): libpipewire, its client modules, SPA's plugins and client.conf.
 dnf -y -q install pipewire-devel pipewire-libs >/dev/null
 
 build_xwayland() {
@@ -50,7 +50,7 @@ EOF
 }
 
 # The tray, the notifications and the portal of every container session. /src is read-only: it builds in /build.
-# pc-screencast goes in apart, behind its launcher (build_screencast).
+# pc-screencast, pc-camera and pc-audio go in apart, behind their launchers (build_pipewire_clients).
 build_tray() {
 	for program in pc-tray pc-tray-x11 pc-notifications pc-portal pc-a11y pc-mpris; do
 		make -C "/src/$program" PROTOCOL_DIR=/protocol OUT="/build/$program"
@@ -71,13 +71,16 @@ move_cups_backend() {
 	rm "$OUT/bin/pc-cups-backend"
 }
 
-# The ScreenCast portal's producer (x11/pc-screencast; pc-portal starts it). Its launcher points the bundle's
-# libpipewire at the bundle's modules, SPA plugins and client.conf, as Xwayland's points its Mesa at the bundle's;
-# the container's own PipeWire is the server it talks to. The paths stay in pc-screencast's environment only.
-build_screencast() {
-	make -C /src/pc-screencast OUT=/build/pc-screencast
-	install -D -m 755 /build/pc-screencast/pc-screencast "$OUT/bin/pc-screencast.bin"
-	cat > /build/screencast-launcher.c <<EOF
+# The PipeWire clients of the bundle: pc-screencast (the ScreenCast portal's producer; pc-portal starts it),
+# pc-camera (Android's cameras as camera nodes; pc-containerd starts it with the session) and pc-audio. Each goes in as <name>.bin
+# behind a launcher that points the bundle's libpipewire at the bundle's modules, SPA plugins and client.conf, as
+# Xwayland's points its Mesa at the bundle's; the container's own PipeWire is the server they talk to. The paths
+# stay in their environment only.
+build_pipewire_client() {
+	local program=$1
+	make -C "/src/$program" OUT="/build/$program"
+	install -D -m 755 "/build/$program/$program" "$OUT/bin/$program.bin"
+	cat > "/build/$program-launcher.c" <<EOF
 #include <stdlib.h>
 #include <unistd.h>
 int main(int argc, char **argv)
@@ -86,32 +89,19 @@ int main(int argc, char **argv)
 	setenv("PIPEWIRE_MODULE_DIR", "$ROOT/lib/pipewire-0.3", 1);
 	setenv("SPA_PLUGIN_DIR", "$ROOT/lib/spa-0.2", 1);
 	setenv("PIPEWIRE_CONFIG_DIR", "$ROOT/share/pipewire", 1);
-	execv("$ROOT/bin/pc-screencast.bin", argv);
+	execv("$ROOT/bin/$program.bin", argv);
 	return 127;
 }
 EOF
-	gcc -O2 -Wall -Werror -o "$OUT/bin/pc-screencast" /build/screencast-launcher.c
+	gcc -O2 -Wall -Werror -o "$OUT/bin/$program" "/build/$program-launcher.c"
 }
 
 # pc-audio (x11/pc-audio; pc-portal starts it): Android's sound devices as PipeWire sinks and sources, each a
-# libpipewire-module-pipe-tunnel it loads itself. Behind a launcher like pc-screencast's, for the same reason.
-build_audio() {
-	make -C /src/pc-audio OUT=/build/pc-audio
-	install -D -m 755 /build/pc-audio/pc-audio "$OUT/bin/pc-audio.bin"
-	cat > /build/audio-launcher.c <<EOF
-#include <stdlib.h>
-#include <unistd.h>
-int main(int argc, char **argv)
-{
-	(void)argc;
-	setenv("PIPEWIRE_MODULE_DIR", "$ROOT/lib/pipewire-0.3", 1);
-	setenv("SPA_PLUGIN_DIR", "$ROOT/lib/spa-0.2", 1);
-	setenv("PIPEWIRE_CONFIG_DIR", "$ROOT/share/pipewire", 1);
-	execv("$ROOT/bin/pc-audio.bin", argv);
-	return 127;
-}
-EOF
-	gcc -O2 -Wall -Werror -o "$OUT/bin/pc-audio" /build/audio-launcher.c
+# libpipewire-module-pipe-tunnel it loads itself (copy_pipewire adds that module and the metadata one).
+build_pipewire_clients() {
+	build_pipewire_client pc-screencast
+	build_pipewire_client pc-camera
+	build_pipewire_client pc-audio
 }
 
 # Mesa as Fedora ships it: glvnd's libEGL, Mesa's EGL vendor, GBM with its DRI backend, and the Gallium
@@ -189,7 +179,7 @@ STAGES=10
 stage() { echo "=== x11 stage $1/$STAGES $2"; }
 stage 1 xwayland; build_xwayland
 stage 2 launcher; build_launcher
-stage 3 tray; build_tray; build_screencast; build_audio
+stage 3 tray; build_tray; build_pipewire_clients
 stage 4 programs; copy_programs
 stage 5 mesa; copy_mesa
 stage 6 pipewire; copy_pipewire

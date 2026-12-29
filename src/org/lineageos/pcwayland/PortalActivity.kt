@@ -31,7 +31,7 @@ import kotlin.reflect.KClass
 
 /**
  * What a Linux app asked through the portal and the person answers in Android ([LinuxPortal]): the document
- * picker (open files or a folder, save a file), a permission question, sharing the screen, global shortcuts, typing
+ * picker (open files or a folder, save a file), a permission question, the camera, sharing the screen, global shortcuts, typing
  * into Linux windows, a wallpaper, who the person is, the location permission, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
  */
 class PortalActivity : Activity() {
@@ -48,6 +48,7 @@ class PortalActivity : Activity() {
         PortalRequest.ScreenCastStart::class to ::askToShare,
         PortalRequest.ShortcutsBind::class to ::askForShortcuts,
         PortalRequest.RemoteStart::class to ::askToType,
+        PortalRequest.CameraAccess::class to ::askForCamera,
         PortalRequest.LocationStart::class to { requestPermissions(LinuxLocation.PERMISSIONS, REQUEST_LOCATION) },
         PortalRequest.Wallpaper::class to ::askToSetWallpaper,
         PortalRequest.Account::class to ::askForAccount,
@@ -224,6 +225,23 @@ class PortalActivity : Activity() {
             .setNegativeButton(R.string.portal_access_deny) { _, _ -> answer(false) }
             .setOnDismissListener { finish() }
             .showOnTop()
+    }
+
+    // Kept for the container (LinuxCameraAccess): only a button answers; a dismissal asks again next time.
+    private fun askForCamera(waiting: LinuxPortal.Waiting) {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.camera_access_title, waiting.peer.container))
+            .setMessage(R.string.camera_access_message)
+            .setPositiveButton(R.string.portal_access_grant) { _, _ -> choose(true) }
+            .setNegativeButton(R.string.portal_access_deny) { _, _ -> choose(false) }
+            .setOnDismissListener { finish() }
+            .showOnTop()
+    }
+
+    private fun choose(isAllowed: Boolean) {
+        if (isAnswered) return
+        isAnswered = true
+        portal.onChosen(token, isAllowed)
     }
 
     // The display as it was when the app asked, over everything: a tap on it picks that pixel. Back cancels.

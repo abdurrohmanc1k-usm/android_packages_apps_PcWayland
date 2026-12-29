@@ -47,7 +47,7 @@ class CompositorService : Service() {
     private val titleBars by lazy { TitleBarSync(this, main) }
     private val openRequests by lazy { OpenRequests(this, OpenRequest.fifoPath(SOCKET_ROOT, userId())) }
     private val bridge by lazy {
-        LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y, app.mpris, app.audio)) {
+        LinuxBridgeService(Bridge.socketPath(SOCKET_ROOT, userId()), userId(), listOf(app.notifications, app.portal, app.a11y, app.mpris, app.audio, app.camera)) {
             wakeAppWatch()
         }
     }

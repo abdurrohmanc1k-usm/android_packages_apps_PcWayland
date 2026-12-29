@@ -957,8 +957,11 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     once Android answers (also when the person cancels the dialog, or after an hour with the dialog still open: Android
     has the file by then) and 1 when Android does not answer within 10 s, refuses the file or goes away first. The copies
     CUPS asks for are not used: the person picks them in the dialog.
-  - **Access**: xdg-desktop-portal's permission questions (a sandboxed app's screenshot, the camera, the
-    background) in an Android dialog.
+  - **Access**: xdg-desktop-portal's permission questions (a sandboxed app's screenshot, the background) in an
+    Android dialog.
+  - **Camera**: xdg-desktop-portal's Camera portal has no backend interface; it asks through Access with the icon
+    `camera-web-symbolic`, and pc-portal sends that question to the container's camera answer
+    (`portal.camera_access`, see "Cameras"). The frontend finds the cameras itself: pc-camera's PipeWire nodes.
   - **GlobalShortcuts** (version 2): an app's keys that work wherever the focus is, in Linux windows and Android apps
     alike (dictation on Alt+Space). `BindShortcuts` sends the app's shortcuts with their preferred triggers (the
     shortcuts spec's `CTRL+ALT+a`; `<Control>a` is read too); the first time, a dialog lists the keys and what each
@@ -1020,6 +1023,45 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   `GDK_DEBUG=portals` (GTK 4) is set, for example in `/etc/environment`. Chrome, Electron and libadwaita use
   the portal by themselves.
 
+### Cameras
+
+```
+ container: app ──PipeWire──► pc-camera ──bridge "camera"──► LinuxCamera ──► CameraSession ──► Camera2
+            (Firefox, Chrome,  one node per                  list, starts,     ImageReader
+             OBS, Cheese)      Android camera                the answer        YUV_420_888
+                               ◄──────────── camera socket: NV12 frames in memfds ◄──┘
+```
+
+- **pc-camera** (`x11/pc-camera`, in the X11 bundle behind a launcher like pc-screencast's; pc-containerd starts it
+  with the session, piece `camera`) publishes one PipeWire node per camera Android lists (BRIDGE.md, service
+  `camera`): `media.class` `Video/Source`, `media.role` `Camera`, `node.description` "Front camera", "Back camera" or
+  "USB camera <product>", and every size the camera gives in NV12, I420 and YUY2, each with the usual rates up to its
+  fastest. That is what xdg-desktop-portal's Camera portal (Firefox, Chrome with `WebRtcPipeWireCamera`, GNOME
+  Snapshot), OBS's "Video Capture Device (PipeWire)" and GStreamer's `pipewiresrc` look for. It waits for Android and
+  for the container's PipeWire, and makes the nodes again when either comes back. Its messages go to
+  `/var/tmp/pc-camera.log` (cut at 64 KiB).
+- **The camera opens only while a Linux app streams.** When a consumer takes a node's format and starts, pc-camera sends
+  `camera.start` with that size and rate; when it stops (or takes another format), `camera.stop`. Android's camera
+  indicator shows while it is open, and **LinuxCameraService** stays in the foreground (type camera) with a
+  notification that names the containers and has Stop, so a call keeps its picture while its window is behind
+  another app. After Stop, a node stays dark until its app stops and starts the camera again.
+- **The answer**: the first time a container's apps want the camera (a stream, or the Camera portal's question),
+  Android asks "Allow Linux apps in <container> to use the camera?" and keeps the button chosen for that container
+  (`LinuxCameraAccess`, this Android user's preferences); a dialog dismissed without a button asks again next time. A
+  Linux app's App info shows "Block camera" or "Allow camera" once the container was asked; blocking closes the
+  camera its apps have open. The frontend also keeps its own answer per app id in the container's permission store
+  (all apps outside Flatpak share the empty id): `flatpak permission-remove devices camera` clears it where Flatpak
+  is installed.
+- **CameraSession** opens the camera (`CameraManager.openCamera`, this app holding `CAMERA`) into an `ImageReader` in
+  `YUV_420_888` at the asked size, with `TEMPLATE_RECORD` and the AE target range that ends at the asked rate. Each
+  image is copied as NV12 (`native/android/camera.cc`; a camera whose chroma already is NV12 has its rows copied
+  whole) into one of three memfds, which go to pc-camera once and are named by slot with each frame; pc-camera copies
+  the frame into the stream's buffer in the format the consumer took and gives the slot back. A frame that finds every
+  slot taken is dropped.
+- Apps that open `/dev/video*` themselves (Zoom, Teams, older Cheese) see no camera: the containers have no V4L2
+  device. PipeWire's `pw-v4l2` wrapper (the distro's `pipewire-v4l2`) gives some of them the nodes:
+  `pw-v4l2 zoom`.
+
 ### Processes and the socket
 
 The app runs as `android.uid.system` (pc-containerd only answers root and the system uid of each user),
@@ -1077,10 +1119,10 @@ The XML files are in `protocol/` (wayland-protocols 1.50, wlroots 0.18.2 for the
 | --- | --- |
 | `native/core` | Plain C++: regions, xdg configure/ack rules, popup positioning, scale math, keymap text, text-input state, formats and modifiers, minigbm handle, dmabuf checks, shm copy damage, cursor pixels, socket, task queue |
 | `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, xdg-foreign and xdg-dialog (`foreign.cc`, `dialog.cc`), seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
-| `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
-| `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, audio devices' formats and the bridge's audio messages, the microphone choice, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
-| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `PopupOverlays`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `LinuxAudio`, `LinuxAudioProvider`, `MicAccess`, `MicQuestionActivity`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastGrants`, `ScreenCastGrantsActivity`, `CastDisplays`, `CastChoices`, `CastPointer`, `ScreenCastStopReceiver`, `IconBitmaps` |
-| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-mpris`, its media players for Android's media controls, `pc-cups-backend`, CUPS's `android` backend (`lib/cups/backend/android`), `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, `pc-audio`, Android's sound devices as its PipeWire sinks and sources (loads the bundle's pipe tunnel module), and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
+| `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`), the camera's NV12 copy and buffers (`camera.cc`) |
+| `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, audio devices' formats and the bridge's audio messages, the microphone choice, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers, the cameras' messages, sizes and rates |
+| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `PopupOverlays`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `LinuxAudio`, `LinuxAudioProvider`, `MicAccess`, `MicQuestionActivity`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastGrants`, `ScreenCastGrantsActivity`, `CastDisplays`, `CastChoices`, `CastPointer`, `ScreenCastStopReceiver`, `LinuxCamera`, `LinuxCameraAccess`, `CameraSession`, `LinuxCameraService`, `IconBitmaps` |
+| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-mpris`, its media players for Android's media controls, `pc-cups-backend`, CUPS's `android` backend (`lib/cups/backend/android`), `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, `pc-audio`, Android's sound devices as its PipeWire sinks and sources (loads the bundle's pipe tunnel module), `pc-screencast`, its screen casts' PipeWire producer, and `pc-camera`, Android's cameras as PipeWire camera nodes (all three with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
 
 ## Tests
 
@@ -1128,7 +1170,9 @@ connectto`), `fd use` of their memfds, and `system_app` reading the cgroups' `cg
 processes) and `system_app` reading Android's clipboard in the background; for screen casts, the container
 processes using `system_app`'s cast socket (`fd use`, `unix_stream_socket` read and write) and the gralloc's
 dmabufs it passes on (`fd use` on `hal_graphics_allocator`, read and map of the buffers), noted in PcTerminal's
-`pc_containerd.te`.
+`pc_containerd.te`; for cameras, `system_app` as a camera client (`cameraserver` binder calls, as any app with
+`CAMERA`), and the container processes using its camera socket and mapping its memfds (`fd use`,
+`unix_stream_socket` read and write, `appdomain_tmpfs` read and map).
 
 ## Not done yet (phase 3)
 
@@ -1186,6 +1230,10 @@ Clean places to add them:
   not released to the client until pc-screencast releases the slot, which starves a client that triples its
   buffers, so a copy into a pool of ours is the realistic route; subsurfaces and popups have to be composited into
   that picture; the dialog lists the container's windows (`WindowHub`) and a closed window ends the cast.
+- Cameras: NV12, I420 and YUY2 only (no MJPEG, no dmabufs: each frame is copied twice, once in Android and once in
+  pc-camera); the frame rate is the camera's AE range, so a rate it has no range for comes out at the nearest one; one
+  container at a time per camera (the newest start takes it); no `/dev/video*` in the containers; the camera's
+  orientation and mirroring are Android's sensor output as it is (no rotation for a tablet held upright).
 - Taskbar: a window's app is fixed when it opens. An app that changes its app_id after mapping keeps
   the first one there.
 - Icons: PNG and SVG (drawn by `core/Svg.kt` and `SvgRenderer`: paths, basic shapes, groups,

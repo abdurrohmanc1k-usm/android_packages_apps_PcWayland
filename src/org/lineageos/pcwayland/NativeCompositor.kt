@@ -263,6 +263,9 @@ object NativeCompositor {
     @JvmStatic external fun nativeSetKeymap(table: IntArray)
     @JvmStatic external fun nativeSetDensity(density: Float)
 
+    /** Android's keyboard repeat changed: keys per second (0: none) and the delay before the first repeat, in ms. */
+    @JvmStatic external fun nativeSetKeyRepeat(rate: Int, delayMs: Int)
+
     /** One Android display, added or changed: pixels, density, refresh rate and where it sits among the others in dp. */
     @JvmStatic external fun nativeSetDisplay(
         id: Int, widthPx: Int, heightPx: Int, density: Float, refreshMilliHz: Int, leftDp: Int, topDp: Int,

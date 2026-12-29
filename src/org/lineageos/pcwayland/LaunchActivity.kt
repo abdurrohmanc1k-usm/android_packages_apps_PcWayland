@@ -9,13 +9,17 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import org.lineageos.pcwayland.core.AppShortcut
+import org.lineageos.pcwayland.core.DaemonClient
 import org.lineageos.pcwayland.core.DaemonResult
 import org.lineageos.pcwayland.core.DesktopExec
 import org.lineageos.pcwayland.core.Launch
+import org.lineageos.pcwayland.core.LaunchExit
 import org.lineageos.pcwayland.core.VpnNetwork
+import java.io.FileDescriptor
 
 /**
  * What a Linux app's launcher entry opens: asks pc-containerd to run the app and goes away. The app's
@@ -80,25 +84,61 @@ class LaunchActivity : Activity() {
             val isRepeatable = shortcut.app.isMultiWindow || files.isNotEmpty() || actionId != null
             if (!LaunchNotice.begin(context, shortcut, isRepeatable)) return
             displayId?.let { (context.applicationContext as WaylandApp).windows.expectLaunchOn(shortcut.id, it) }
-            Thread { commands.forEach { run(context, shortcut, it) } }.start()
+            Thread { run(context, shortcut, commands) }.start()
         }
 
-        private fun run(context: Context, shortcut: AppShortcut, argv: List<String>) {
+        // The container comes up once; then each command runs on a connection of its own, which stays open to hear
+        // how it ended (README, "Opening an app").
+        private fun run(context: Context, shortcut: AppShortcut, commands: List<List<String>>) {
+            val isPrepared = DaemonConnection.withClient { client -> prepare(context, shortcut, client) }
+            if (isPrepared != true) return fail(context, shortcut, null)
+            commands.forEach { argv -> Thread { runTracked(context, shortcut, argv) }.start() }
+        }
+
+        // Null when the compositor cannot serve, so the app would have no screen to open on.
+        private fun prepare(context: Context, shortcut: AppShortcut, client: DaemonClient<FileDescriptor>): Boolean? {
             val app = context.applicationContext as WaylandApp
+            // Connecting makes pc-containerd create the socket folder: serve before the app connects.
+            if (!app.ensureCompositor()) return null
+            askNetworkPolicy(context)
+            // The network first: the container may be stopped, or running on an older network. The VPN goes
+            // along so the app follows it like one started from the Terminal (the container's own setting).
+            val isStopped = (client.containers() as? DaemonResult.Ok)?.value
+                ?.firstOrNull { it.name == shortcut.app.container }?.isRunning == false
+            if (isStopped) LaunchNotice.showStarting(context, shortcut)
+            client.start(shortcut.app.container, findDnsServers(context), findVpnNetwork(context))
+            if (isStopped) LaunchNotice.showOpening(context, shortcut)
+            // The launcher's apps are followed only while a container runs: this one does now.
+            if (isStopped) CompositorService.wakeAppWatch()
+            return true
+        }
+
+        private fun runTracked(context: Context, shortcut: AppShortcut, argv: List<String>) {
             val result = DaemonConnection.withClient { client ->
-                // Connecting makes pc-containerd create the socket folder: serve before the app connects.
-                if (!app.ensureCompositor()) return@withClient null
-                askNetworkPolicy(context)
-                // The network first: the container may be stopped, or running on an older network. The VPN goes
-                // along so the app follows it like one started from the Terminal (the container's own setting).
-                val isStopped = (client.containers() as? DaemonResult.Ok)?.value
-                    ?.firstOrNull { it.name == shortcut.app.container }?.isRunning == false
-                if (isStopped) LaunchNotice.showStarting(context, shortcut)
-                client.start(shortcut.app.container, findDnsServers(context), findVpnNetwork(context))
-                if (isStopped) LaunchNotice.showOpening(context, shortcut)
-                client.exec(shortcut.app.container, argv, Launch.environment(), shortcut.app.workDir)
+                client.execTracked(shortcut.app.container, argv, Launch.environment(), shortcut.app.workDir).also { started ->
+                    (started as? DaemonResult.Ok)?.value?.launch?.let { followExit(context, shortcut, client, it) }
+                }
             }
             if (result is DaemonResult.Ok) return
+            fail(context, shortcut, result)
+        }
+
+        // Blocks until the app ends or the daemon stops following it (120 s). A connection that broke before that
+        // asks launch_status on a new one.
+        private fun followExit(context: Context, shortcut: AppShortcut, client: DaemonClient<FileDescriptor>, launch: String) {
+            val startedAt = SystemClock.elapsedRealtime()
+            val exit = client.awaitExit(EXIT_WAIT_MS) ?: readLaunchStatus(launch, startedAt)
+            exit?.takeIf { it.isFailure }?.let { LaunchNotice.onClosed(context, shortcut, it) }
+        }
+
+        private fun readLaunchStatus(launch: String, startedAt: Long): LaunchExit? {
+            if (SystemClock.elapsedRealtime() - startedAt >= TRACK_MS) return null
+            val status = DaemonConnection.withClient { it.launchStatus(launch, DaemonClient.MAX_STATUS_WAIT_MS) }
+            return (status as? DaemonResult.Ok)?.value
+        }
+
+        private fun fail(context: Context, shortcut: AppShortcut, result: DaemonResult<*>?) {
+            val app = context.applicationContext as WaylandApp
             LaunchNotice.cancel(context, shortcut.id)
             val message = when {
                 result == null && !app.ensureCompositor() -> context.getString(R.string.windows_unavailable)
@@ -107,6 +147,12 @@ class LaunchActivity : Activity() {
             }
             toast(context, message)
         }
+
+        /** How long pc-containerd follows a launch on its connection (PROTOCOL.md, `exec` `track`). */
+        private const val TRACK_MS = 120_000L
+
+        /** A little past [TRACK_MS], so an event sent at its end is still read. */
+        private const val EXIT_WAIT_MS = 125_000
 
         // PcTerminal's service keeps the containers on the VPN after this launch; it checks itself that a container exists.
         private fun askNetworkPolicy(context: Context) {

@@ -36,6 +36,13 @@
     <string name="launch_channel">Abertura de apps do Linux</string>
     <string name="launch_opening">Abrindo %1$s…</string>
     <string name="launch_starting_linux">Iniciando o Linux…</string>
+    <string name="launch_error_channel">Apps do Linux que fecharam ao abrir</string>
+    <string name="launch_closed">%1$s fechou ao abrir</string>
+    <string name="launch_closed_status">Terminou com o código %1$d.</string>
+    <string name="launch_closed_signal">Foi parado pelo sinal %1$d.</string>
+    <string name="launch_details">Detalhes</string>
+    <string name="launch_copy">Copiar</string>
+    <string name="launch_close">Fechar</string>
     <string name="install_label">Instalar com o Linux</string>
     <string name="install_title">Instalar %1$s?</string>
     <string name="install_message">%1$s será instalado no contêiner %2$s.</string>

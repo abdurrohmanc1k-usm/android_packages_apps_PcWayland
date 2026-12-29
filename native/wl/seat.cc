@@ -379,6 +379,13 @@ void Seat::addKeyboard(wl_resource* r) {
     }
 }
 
+void Seat::sendRepeatInfo() {
+    for (wl_resource* r : keyboards_) {
+        if (wl_resource_get_version(r) < WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) continue;
+        wl_keyboard_send_repeat_info(r, server_.config().repeatRate, server_.config().repeatDelayMs);
+    }
+}
+
 void Seat::addRelativePointer(wl_resource* r) { relativePointers_.push_back(r); }
 void Seat::addTouch(wl_resource* r) { touches_.push_back(r); }
 void Seat::addSeat(wl_resource* r) { seats_.push_back(r); }

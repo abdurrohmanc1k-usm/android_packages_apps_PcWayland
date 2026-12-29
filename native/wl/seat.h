@@ -98,6 +98,8 @@ public:
     // Bookkeeping for bound resources.
     void addPointer(wl_resource* r);
     void addKeyboard(wl_resource* r);
+    // wl_keyboard.repeat_info with the server's config to every keyboard that takes it (version 4 on).
+    void sendRepeatInfo();
     void addRelativePointer(wl_resource* r);
     void addTouch(wl_resource* r);
     void addSeat(wl_resource* r);

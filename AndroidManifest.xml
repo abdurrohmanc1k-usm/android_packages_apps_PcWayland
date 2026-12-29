@@ -396,6 +396,14 @@
             android:theme="@style/Theme.PcWayland.Invisible"
             android:permission="android.permission.ACCESS_SHORTCUTS" />
 
+        <!-- The Details of "<app> closed while opening" (README, "Opening an app"): LaunchNotice's notification. -->
+        <activity
+            android:name=".LaunchErrorActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PcWayland.Invisible" />
+
         <!-- The portal's questions to the person (README, "Portals"): the document picker, a permission,
              the print dialog. LinuxPortal starts it; it ends once answered. -->
         <activity

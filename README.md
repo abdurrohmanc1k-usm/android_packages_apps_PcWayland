@@ -223,8 +223,9 @@ nothing, and the US layout as Group2 when the layout types letters but no Latin 
 shortcuts up in) and compiled with the tree's libxkbcommon. Ctrl+Space is not sent to the client:
 KeyGestureController switches the language only with keys the focused window leaves unhandled, and the new
 layout reaches the client as a new keymap. Key repeats are the client's (`repeat_info`), with Android's
-delay and rate (Settings > Keyboard: `key_repeat_timeout`, `key_repeat_delay`, `key_repeat_enabled`) as they are
-when the compositor starts; a change reaches the apps at the next login. Android's system keys never reach the
+delay and rate (Settings > Keyboard: `key_repeat_timeout`, `key_repeat_delay`, `key_repeat_enabled`). `SettingsSync`
+watches them, and a change reaches the open apps at once (`NativeCompositor.nativeSetKeyRepeat`, `Seat::sendRepeatInfo`:
+`repeat_info` again to every bound keyboard of version 4 or later; an input method's keyboard grab keeps what it got). Android's system keys never reach the
 apps, except Menu (the context menu key) and the media keys (play/pause, next, previous, stop), which go to the
 Linux client as their evdev codes and only while its window has the focus (there is no MPRIS bridge). Print Screen
 stays with Android too: Android takes it for its screenshot only when the focused window leaves it
@@ -365,10 +366,13 @@ from more than one container ("Chromium (Flatpak) (arch)"). Each entry has its o
 `StartupWMClass`, keep their own window icon. pc-containerd looks for an icon first in the folders the entry itself
 comes from (Flatpak's exports for a Flatpak entry, the others for the rest) and only then in all of them.
 
-pc-containerd has no change signal, so the service looks again on its own thread
-(`core/AppWatch.kt`): `list` every 5 s while a container runs and every 30 s otherwise; `apps` only for
-the running containers, for a container seen for the first time and once more right after a container
-stops (stopped containers cannot install anything, so their list is remembered). The launcher is
+pc-containerd has no change signal (its `PROTOCOL.md` has no event for desktop files), so the service looks again
+on its own thread (`core/AppWatch.kt`): `list` every 5 s while a container runs, and nothing at all while none runs
+(every 30 s while the daemon cannot be reached). The looks start again when a container may have started: a session
+in a container says hello on the bridge (`LinuxBridgeService`), or `LaunchActivity` starts a stopped container
+(`CompositorService.wakeAppWatch`). `apps` is asked only for the running containers, for a container seen for the
+first time and once more right after a container stops (stopped containers cannot install anything, so their list
+is remembered). The launcher is
 touched only when the list of apps differs from the last one, and a container that could not be read
 keeps its entries. The app holds `UNLIMITED_SHORTCUTS_API_CALLS` (a signature permission) so these
 updates are not cut by ShortcutManager's daily limit for background apps. Launching asks pc-containerd to `exec` the app's command in
@@ -408,9 +412,20 @@ signature permission `RUN`), which keeps applying VPN changes while the containe
 "Opening <app>..." with the app's icon from the click until the app's first window maps (matched by its
 app_id like the window's icon, `LaunchProgress`), or for 60 seconds at most. "Starting Linux..." replaces it
 while the container comes up. A second click on an app that is still opening starts nothing, unless its desktop
-file says `SingleMainWindow=false` (the daemon's `multi_window`), or the launch carries files or an action.
-pc-containerd sends no exit status for an `exec` yet, so an app that dies before it maps is not reported
-("<app> closed while opening" needs that message, see PcTerminal's `PROTOCOL.md`).
+file says `SingleMainWindow=false` (the daemon's `multi_window`, `apps` version 2), or the launch carries files or an
+action.
+
+**An app that closes while opening.** `LaunchActivity` starts the container on one connection, then runs each command
+with `exec` and `"track":true` on a connection of its own (`DaemonClient.execTracked`) and keeps it open: pc-containerd
+answers with a launch id and, when the command ends within 120 s, an `exit` event on that connection with its status,
+signal and the end of its stderr (`awaitExit`, PROTOCOL.md). A connection that breaks before then asks `launch_status`
+on a new one (waiting up to 10 s). When the command ended with an error (a status other than 0, or a signal) and no
+window of the app mapped yet, `LaunchNotice` replaces "Opening <app>..." with "<app> closed while opening", the last
+lines of its stderr as the text and a Details button: `LaunchErrorActivity` shows up to 40 lines, selectable, with Copy.
+A status of 0 is not an error: launchers such as VS Code's `code` hand over to another process and end at once, and an
+app that is already running passes the request to its first copy; the notice then waits for the window as before. An
+error after the first window mapped is the app's own business and shows nothing. A daemon that does not follow
+launches (no `launch` in the reply) is not waited for.
 
 **Terminal apps.** An entry with `Terminal=true` (htop, vim, mc) is listed too and opens in a new Terminal tab:
 `LaunchActivity` starts PcTerminal's `RunActivity` (signature permission `org.lineageos.pcterminal.permission.RUN`)
@@ -662,7 +677,10 @@ the folder and the pipes are next to the label, in PcTerminal's `containerd/sepo
 `SettingsSync` sends pc-containerd's `settings` request (its PROTOCOL.md) when the service starts and whenever
 one changes: the language (`Locale.toLanguageTag` as glibc's `ll_CC`), the time zone (`ACTION_TIMEZONE_CHANGED`),
 dark mode (`Configuration.isNightModeActive`), the accent (`system_accent1_500`, which a theme overlay changes
-through a configuration change) and the pointer size (24 px times `Settings.System` `pointer_scale`, watched). It
+through a configuration change), the pointer size (24 px times `Settings.System` `pointer_scale`, watched), the font
+size (`text_scale`: `Configuration.fontScale` in percent, 50 to 300), the 24-hour clock (`clock_24h`:
+`DateFormat.is24HourFormat`, `Settings.System` `time_12_24` watched) and Remove animations (`animations`: false when
+`Settings.Global` `animator_duration_scale` is 0, which Remove animations sets; watched). It
 runs on its own thread, skips a send equal to the last one and tries again every 10 s while the daemon cannot be
 reached. The daemon writes them into the containers (`core/AndroidSettings.kt`; PcTerminal's README, "Android's
 settings").
@@ -860,6 +878,16 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     remembered.
   - **Print**: `PreparePrint` gives the app's settings back as they are; `Print` sends the PDF the app made, and
     Android's print dialog (`PrintManager`) chooses the printer, pages and copies. Only PDF is printed.
+  - **Printing through CUPS** (LibreOffice, Qt apps, GTK without the portal): the bundle's `pc-cups-backend`
+    (`x11/pc-cups-backend`) is CUPS's `android` backend, at `/run/pc-x11/lib/cups/backend/android`. pc-containerd's
+    session copies it into the distro's CUPS backend folder and makes the "Android" queue (`android:/`, a description
+    that passes PDF as it is; PcTerminal's README, "Printing"). Run with no arguments it lists its device
+    (`direct android "Android" "Android printing"`); run by CUPS with `job user title copies options [file]` it reads
+    the job's PDF (the file, else stdin, at most 512 MB) into a memfd, says hello on the bridge for the `portal` service
+    and sends `portal.print` with it, the same line pc-portal's Print sends, so Android's print dialog opens. It exits 0
+    once Android answers (also when the person cancels the dialog, or after an hour with the dialog still open: Android
+    has the file by then) and 1 when Android does not answer within 10 s, refuses the file or goes away first. The copies
+    CUPS asks for are not used: the person picks them in the dialog.
   - **Access**: xdg-desktop-portal's permission questions (a sandboxed app's screenshot, the camera, the
     background) in an Android dialog.
   - **GlobalShortcuts** (version 2): an app's keys that work wherever the focus is, in Linux windows and Android apps
@@ -885,8 +913,8 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
     The session's keys are released when it ends.
   - **Background**: Linux apps may always run in the background. `NotifyBackground` answers "allow" without a dialog
     and `GetAppState` reports no apps; the frontend allows `RequestBackground` (always outside Flatpak) and writes
-    the autostart file itself (`EnableAutostart`, deprecated, answers false). Nothing runs `~/.config/autostart`
-    yet: that belongs in pc-containerd's session start.
+    the autostart file itself (`EnableAutostart`, deprecated, answers false). pc-containerd's session start runs the
+    entries of `~/.config/autostart` (PcTerminal's `autostart.c`).
   - The questions (Access, ScreenCast, GlobalShortcuts, RemoteDesktop) are application overlays over the desktop: `PortalActivity` itself is a
     transparent task outside the desk, and a Linux window opened at the same time (OBS's source properties) would
     cover it.
@@ -957,6 +985,7 @@ and tries again every 5 s.
 | zwp_relative_pointer_manager_v1 | 1 |
 | zwp_pointer_constraints_v1 (locked; confined is accepted, never active) | 1 |
 | zwp_pointer_gestures_v1 (swipe, pinch, hold) | 3 |
+| wp_cursor_shape_manager_v1 (named cursors as Android's own pointer icons) | 2 |
 | zwp_tablet_manager_v2 (a tablet, pen and eraser, while Android has a stylus; no pad) | 1 |
 | zwp_text_input_manager_v3 (Android's input method; submit action, input panel) | 2 |
 | zwp_text_input_manager_v1 (the same input method for Chromium and Electron without flags) | 1 |
@@ -982,7 +1011,7 @@ The XML files are in `protocol/` (wayland-protocols 1.50, wlroots 0.18.2 for the
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
 | `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
 | `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastGrants`, `ScreenCastGrantsActivity`, `CastDisplays`, `CastChoices`, `CastPointer`, `ScreenCastStopReceiver`, `IconBitmaps` |
-| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-mpris`, its media players for Android's media controls, `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
+| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-mpris`, its media players for Android's media controls, `pc-cups-backend`, CUPS's `android` backend (`lib/cups/backend/android`), `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
 
 ## Tests
 
@@ -1048,9 +1077,12 @@ Clean places to add them:
 
 ## Limits
 
-- Launcher: 600 Linux apps at most (40 holder activities times ShortcutManager's limit); 8 actions per app.
-- Opening and installing: an app that dies before its window maps is not reported until pc-containerd sends an exit
-  status; the opening notification just ends after 60 seconds. "Install with Linux" takes .deb, .rpm, .flatpakref and
+- Launcher: 600 Linux apps at most (40 holder activities times ShortcutManager's limit); 8 actions per app. Apps are
+  looked for only while a container runs (no daemon event for desktop files); a desktop file written into a stopped
+  container's home from Android shows up once the container starts.
+- Opening and installing: an app is reported as closed while opening only when it ends with an error within the
+  120 s pc-containerd follows it; a launcher that ends with 0 and whose real app then fails is not, and the opening
+  notification just ends after 60 seconds. "Install with Linux" takes .deb, .rpm, .flatpakref and
   .AppImage only; a .rpm and a .deb need `dnf`/`zypper` and `apt-get` in the container, no update checks yet.
 - Open with: Android's chooser shows one "Linux app" entry per type (a list then asks which app); a copied
   file goes back to Android only where the Linux app saves it. Subclasses of MIME types are not followed,
@@ -1101,14 +1133,9 @@ Clean places to add them:
   windows nothing; Wayland apps take it.
 - The work area sent to the clients (`configure_bounds`) is read when a display is added or changes; a taskbar
   that appears or goes later is not followed until the next display change.
-- Only one output (the default display); a window that moves to another display keeps its scale.
 - Audio: the stream formats are fixed (playback S16LE, 48 kHz, stereo; microphone S16LE, 48 kHz, mono). The
   microphone starts up to 100 ms after an app begins to capture (its first samples are silence) and keeps
   recording about 300 ms after it ends.
-- Needs a device to validate: dmabuf import through minigbm on real GPUs (AMD, Intel, virtio-gpu),
-  NV12 and P010 buffers from VA-API (Chrome, mpv) and their colors,
-  SurfaceFlinger and HWC with imported buffers, pointer capture, the caption close flow, keyboard layouts,
-  X11 apps through xwayland-satellite, the audio FIFO and its latency, the system tray.
 - Media players: covers only from `file://` URLs (a player that gives an `https` cover, as Spotify's, shows none);
   a player is one session, so its tracklist, playlists and volume are not shown; a player that does not answer on
   the bus holds pc-mpris for up to 1.5 s per call. Needs a device to validate: the session's card in Android's media

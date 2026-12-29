@@ -388,6 +388,12 @@ void Server::setDensity(double density) {
     setDisplay(primary);
 }
 
+void Server::setKeyRepeat(int32_t rate, int32_t delayMs) {
+    config_.repeatRate = rate;
+    config_.repeatDelayMs = delayMs;
+    seat_->sendRepeatInfo();
+}
+
 // Windows on the display hear its new scale and get a size in the new logical coordinates.
 void Server::setDisplay(const DisplayInfo& info) {
     if (info.id == kPrimaryDisplay) {

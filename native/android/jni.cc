@@ -581,6 +581,11 @@ void nativeSetDensity(JNIEnv*, jclass, jfloat density) {
     post([=](Server& server, Presenter&) { server.setDensity(density); });
 }
 
+// Android's keyboard repeat changed: every bound wl_keyboard hears it now, not only the ones made later.
+void nativeSetKeyRepeat(JNIEnv*, jclass, jint rate, jint delayMs) {
+    post([=](Server& server, Presenter&) { server.setKeyRepeat(rate, delayMs); });
+}
+
 // What Android did with a tray icon (NativeCompositor.TrayAction): the codes index this table.
 using TrayActionHandler = void (*)(Tray& tray, TrayItemId item, int32_t argument);
 const TrayActionHandler kTrayActions[] = {
@@ -752,6 +757,7 @@ const JNINativeMethod kMethods[] = {
     {"nativeKey", "(IIZJ)V", reinterpret_cast<void*>(nativeKey)},
     {"nativeSetKeymap", "([I)V", reinterpret_cast<void*>(nativeSetKeymap)},
     {"nativeSetDensity", "(F)V", reinterpret_cast<void*>(nativeSetDensity)},
+    {"nativeSetKeyRepeat", "(II)V", reinterpret_cast<void*>(nativeSetKeyRepeat)},
     {"nativeSetDisplay", "(IIIFIIIII)V", reinterpret_cast<void*>(nativeSetDisplay)},
     {"nativeRemoveDisplay", "(I)V", reinterpret_cast<void*>(nativeRemoveDisplay)},
     {"nativeSetWindowDisplay", "(II)V", reinterpret_cast<void*>(nativeSetWindowDisplay)},

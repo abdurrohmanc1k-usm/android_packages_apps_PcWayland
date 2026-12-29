@@ -254,7 +254,9 @@ window's surfaces and their input regions), buttons (`BTN_LEFT`...`BTN_EXTRA`), 
 Key events send the kernel's scan code (evdev); the xkb keymap is built from Android's layout
 (`native/core/keymap.cc`: four levels per key from `KeyCharacterMap`, a fixed table for keys that type
 nothing, and the US layout as Group2 when the layout types letters but no Latin ones, the group Qt and GTK look
-shortcuts up in) and compiled with the tree's libxkbcommon. Ctrl+Space is not sent to the client:
+shortcuts up in) and compiled with the tree's libxkbcommon. A scan code the selected layout remaps with a `map key`
+line (the key left of 1 on ISO keyboards, German Y and Z) gets the remapped key's characters, read from the
+keyboard's `KeyCharacterMap` (`getMappedKeyOrDefault`) instead of Generic.kl. Ctrl+Space is not sent to the client:
 KeyGestureController switches the language only with keys the focused window leaves unhandled, and the new
 layout reaches the client as a new keymap. Key repeats are the client's (`repeat_info`), with Android's
 delay and rate (Settings > Keyboard: `key_repeat_timeout`, `key_repeat_delay`, `key_repeat_enabled`). `SettingsSync`

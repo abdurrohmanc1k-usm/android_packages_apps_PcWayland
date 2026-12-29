@@ -33,11 +33,18 @@ object KeymapTable {
     /** Number row, letter rows, space, the 102nd key, Japanese RO and Yen. */
     private val TYPING_KEYS = (2..13) + (16..27) + (30..41) + (43..53) + listOf(57, 86, 89, 124)
 
-    /** [charOf] answers what Android's KeyCharacterMap types for a key name at a level (0 when nothing). */
-    fun build(layout: KeyLayout, charOf: (keyName: String, level: Int) -> Int): IntArray {
+    /**
+     * [charOf] answers what Android's KeyCharacterMap types for a key name at a level (0 when nothing).
+     * [remap] holds the selected layout's `map key` lines (scan code to key name), which win over [layout].
+     */
+    fun build(
+        layout: KeyLayout,
+        remap: Map<Int, String> = emptyMap(),
+        charOf: (keyName: String, level: Int) -> Int,
+    ): IntArray {
         val out = mutableListOf<Int>()
-        for (scanCode in TYPING_KEYS.filter { it in layout.scanCodes }.sorted()) {
-            val key = layout.keyOf(scanCode) ?: continue
+        for (scanCode in TYPING_KEYS.filter { it in layout.scanCodes || it in remap }.sorted()) {
+            val key = keyOf(scanCode, layout, remap) ?: continue
             val levels = (0 until LEVELS).map { encode(charOf(key, it)) }
             if (levels.all { it == 0 }) continue
             out.add(scanCode)
@@ -46,9 +53,12 @@ object KeymapTable {
         return out.toIntArray()
     }
 
-    /** The code a key event sends: the hardware scan code, or the layout's code for the key. */
-    fun evdevCodeOf(scanCode: Int, keyName: String, layout: KeyLayout): Int? =
-        scanCode.takeIf { it > 0 } ?: layout.scanCodeOf(keyName)
+    /** The code a key event sends: the hardware scan code, or the code the layout (with [remap]) gives the key. */
+    fun evdevCodeOf(scanCode: Int, keyName: String, layout: KeyLayout, remap: Map<Int, String> = emptyMap()): Int? =
+        scanCode.takeIf { it > 0 } ?: (remap.keys + layout.scanCodes).firstOrNull { keyOf(it, layout, remap) == keyName }
+
+    private fun keyOf(scanCode: Int, layout: KeyLayout, remap: Map<Int, String>): String? =
+        remap[scanCode] ?: layout.keyOf(scanCode)
 
     private fun encode(char: Int): Int {
         val isDead = char and COMBINING_ACCENT != 0

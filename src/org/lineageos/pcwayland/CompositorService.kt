@@ -1,8 +1,12 @@
 package org.lineageos.pcwayland
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -31,6 +35,7 @@ import org.lineageos.pcwayland.core.OpenRequest
  */
 class CompositorService : Service() {
     private val main = Handler(Looper.getMainLooper())
+    private var isInForeground = false
     private val app get() = application as WaylandApp
     private val shortcutThread = HandlerThread("shortcuts").apply { start() }
     private val shortcutHandler = Handler(shortcutThread.looper)
@@ -44,6 +49,7 @@ class CompositorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         tryStart()
         shortcutHandler.post(::syncShortcuts)
     }
@@ -60,6 +66,7 @@ class CompositorService : Service() {
     }
 
     override fun onDestroy() {
+        instance = null
         main.removeCallbacksAndMessages(null)
         shortcutHandler.removeCallbacksAndMessages(null)
         shortcutThread.quitSafely()
@@ -71,6 +78,27 @@ class CompositorService : Service() {
         bridge.stop()
         app.keyboards.stop()
         super.onDestroy()
+    }
+
+    // Foreground while a Linux window exists, so Android does not kill the compositor under memory pressure
+    // (every Linux window would close). A system uid may enter the foreground from the background.
+    private fun applyForeground(isForeground: Boolean) {
+        if (isForeground == isInForeground) return
+        isInForeground = isForeground
+        if (isForeground) startInForeground() else stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun startInForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val title = getString(R.string.compositor_channel)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_MIN))
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
     // pc-containerd makes the socket folder when this user's system uid connects: connect, then serve.
@@ -101,6 +129,15 @@ class CompositorService : Service() {
         private const val TAG = "PcWayland"
         private const val SOCKET_ROOT = "/data/misc/pc-wayland"
         private const val RETRY_MS = 5_000L
+        private const val CHANNEL = "compositor"
+        private const val NOTIFICATION_ID = 1
+
+        private var instance: CompositorService? = null
+
+        /** Main thread: the foreground notification shows while a Linux window is open (WindowHub). */
+        fun updateForeground(hasWindows: Boolean) {
+            instance?.applyForeground(hasWindows)
+        }
 
         @Volatile
         var isServing = false

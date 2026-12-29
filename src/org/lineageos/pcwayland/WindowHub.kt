@@ -159,6 +159,7 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
     override fun onWindowMapped(window: Int, title: String, appId: String, parent: Int, width: Int, height: Int, isSelfDecorated: Boolean) {
         val record = Record(title, appId, width, height, isSelfDecorated, parent)
         records[window] = record
+        main.post(::updateForeground)
         // A dialog of the window being closed (a save prompt) is the client's answer.
         records[parent]?.let { parentRecord ->
             if (parentRecord.closeWatch != null) {
@@ -170,6 +171,8 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         open(window, record)
     }
 
+    private fun updateForeground() = CompositorService.updateForeground(records.isNotEmpty())
+
     override fun onWindowChanged(window: Int, title: String, appId: String) {
         val record = records[window] ?: return
         record.title = title
@@ -180,6 +183,7 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
 
     override fun onWindowUnmapped(window: Int) {
         val record = records.remove(window) ?: return
+        main.post(::updateForeground)
         stopWatchingClose(record)
         record.activity?.finishByClient()
     }

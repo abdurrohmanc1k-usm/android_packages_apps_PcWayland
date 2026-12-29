@@ -210,8 +210,13 @@ KeyGestureController switches the language only with keys the focused window lea
 layout reaches the client as a new keymap. Key repeats are the client's (`repeat_info`), with Android's
 delay and rate (Settings > Keyboard: `key_repeat_timeout`, `key_repeat_delay`, `key_repeat_enabled`) as they are
 when the compositor starts; a change reaches the apps at the next login. Android's system keys never reach the
-apps, and neither does Print Screen: Android takes it for its screenshot only when the focused window leaves it
+apps, except Menu (the context menu key) and the media keys (play/pause, next, previous, stop), which go to the
+Linux client as their evdev codes and only while its window has the focus (there is no MPRIS bridge). Print Screen
+stays with Android too: Android takes it for its screenshot only when the focused window leaves it
 unhandled (`KeyGestureController`'s last stage), so `WindowActivity` leaves it to Android.
+`CompositorService` is a foreground service (type `specialUse`, a minimum-importance "Linux apps are running"
+notification) while a Linux window is open, so Android does not kill it under memory pressure and close every
+Linux window. `WindowHub` enters the foreground when the first window maps and leaves it when the last one closes.
 A locked pointer (`zwp_locked_pointer_v1`) becomes Android pointer capture and relative motion, and gets no absolute
 motion while locked. The hover exit Android sends when capture starts (the mouse reset) is not a pointer leave.
 Android also ends the hover before a touchpad's two-finger scroll or pinch and starts it again after, with the pointer

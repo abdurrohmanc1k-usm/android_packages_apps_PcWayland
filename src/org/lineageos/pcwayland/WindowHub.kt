@@ -58,6 +58,29 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
 
     fun recordOf(window: Int): Record? = records[window]
 
+    private val handleLookups = mutableMapOf<Int, (Int) -> Unit>()
+    private var lastTicket = 0
+
+    /**
+     * The Activity of the window an xdg-foreign handle names (a portal's parent_window), on the main thread; null when
+     * the handle is unknown or its window has no Activity. The compositor answers; after [HANDLE_LOOKUP_MS] without
+     * it the answer is none.
+     */
+    fun findActivityOfHandle(handle: String, onFound: (WindowActivity?) -> Unit) {
+        val ticket = ++lastTicket
+        val answer = { window: Int ->
+            handleLookups.remove(ticket)
+            onFound(records[window]?.activity?.takeUnless { it.isFinishing })
+        }
+        handleLookups[ticket] = answer
+        main.postDelayed({ handleLookups.remove(ticket)?.invoke(0) }, HANDLE_LOOKUP_MS)
+        NativeCompositor.nativeAskHandleWindow(ticket, handle)
+    }
+
+    override fun onHandleWindow(ticket: Int, window: Int) {
+        handleLookups.remove(ticket)?.invoke(window)
+    }
+
     // The display of the Terminal window that has the focus, null when none has it.
     private var terminalDisplay: Int? = null
 
@@ -364,6 +387,7 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         private const val REOPEN_DELAY_MS = 1500L
         private const val ICON_PX = 256
         private const val UNRESPONSIVE_MS = 8000L
+        private const val HANDLE_LOOKUP_MS = 2000L
         private const val X11_KILL = "/run/pc-x11/bin/pc-x11-kill"
         private val FULLSCREEN_REQUESTS = setOf(WindowRequest.FULLSCREEN, WindowRequest.EXIT_FULLSCREEN)
 

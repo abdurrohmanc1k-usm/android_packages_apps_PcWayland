@@ -10,6 +10,8 @@
 #include "wl/idle_inhibit.h"
 #include "wl/shortcuts_inhibit.h"
 #include "wl/toplevel_icon.h"
+#include "wl/dialog.h"
+#include "wl/foreign.h"
 #include "wl/dmabuf.h"
 #include "wl/dnd.h"
 #include "wl/outputs.h"
@@ -84,6 +86,8 @@ Server::Server(Scene& scene, ServerConfig config)
     wl_display_add_shm_format(display_, WL_SHM_FORMAT_XBGR8888);
     registerXdgShell(*this);
     registerDecorations(*this);
+    registerDialogs(*this);
+    foreign_ = std::make_unique<Foreign>(*this);
     outputs_ = std::make_unique<Outputs>(*this);
     seat_ = std::make_unique<Seat>(*this);
     dmabuf_ = std::make_unique<Dmabuf>(*this);
@@ -104,6 +108,7 @@ Server::~Server() {
     if (throttleTimer_) wl_event_source_remove(throttleTimer_);
     frames_.clear();
     selection_.reset();
+    foreign_.reset();
     dnd_.reset();
     primarySelection_.reset();
     tray_.reset();
@@ -315,6 +320,33 @@ void Server::setWindowFocus(WindowId id, bool isFocused) {
     window->isFocused = isFocused;
     seat_->setKeyboardFocus(id, isFocused);
     window->toplevel().xdg()->scheduleConfigure();
+    if (isFocused) raiseModalOf(id);
+}
+
+WindowId Server::windowOfHandle(const std::string& handle) const { return foreign_->windowOf(handle); }
+
+Window* Server::modalOf(const Window& window) const {
+    for (const auto& entry : windows_) {
+        Window* candidate = entry.second;
+        const XdgToplevel& toplevel = candidate->toplevel();
+        if (!toplevel.isModal() || !candidate->isMapped() || toplevel.parent() != &window.toplevel()) continue;
+        Window* deeper = modalOf(*candidate);
+        return deeper ? deeper : candidate;
+    }
+    return nullptr;
+}
+
+bool Server::isBlockedByModal(WindowId id) const {
+    const Window* window = findWindow(id);
+    return window && modalOf(*window);
+}
+
+bool Server::raiseModalOf(WindowId id) {
+    const Window* window = findWindow(id);
+    Window* modal = window ? modalOf(*window) : nullptr;
+    if (!modal) return false;
+    if (modal->hasAnnounced) scene_.onWindowRequest(modal->id(), WindowRequest::Activate);
+    return true;
 }
 
 void Server::setWindowStates(WindowId id, bool isMaximized, bool isFullscreen, bool isSuspended) {

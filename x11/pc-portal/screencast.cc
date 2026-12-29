@@ -212,6 +212,7 @@ int onStart(sd_bus_message* m, void* userdata, sd_bus_error*) {
     found->second.id = id;
     JsonObject line;
     line.text("type", "portal.screencast_start").number("id", int64_t(id)).text("app_id", appId).number("display", 0);
+    line.text("parent_window", parent);
     std::string path = session;
     return casts.portal.askThen(m, handle, id, line, [&casts, path](sd_bus_message* call, uint32_t response,
                                                                      const Fields& answer) {

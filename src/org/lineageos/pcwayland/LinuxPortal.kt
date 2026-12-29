@@ -1,5 +1,6 @@
 package org.lineageos.pcwayland
 
+import android.app.Activity
 import android.app.UiModeManager
 import android.content.Intent
 import android.graphics.Bitmap
@@ -19,6 +20,7 @@ import org.lineageos.pcwayland.core.BridgeMessage
 import org.lineageos.pcwayland.core.Portal
 import org.lineageos.pcwayland.core.PortalAppearance
 import org.lineageos.pcwayland.core.PortalFiles
+import org.lineageos.pcwayland.core.PortalParent
 import org.lineageos.pcwayland.core.PortalReplies
 import org.lineageos.pcwayland.core.PortalRequest
 import org.lineageos.pcwayland.core.ShortcutBinding
@@ -248,13 +250,23 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     private fun waitFor(entry: Waiting) {
         val token = ByteArray(TOKEN_BYTES).also(random::nextBytes).joinToString("") { "%02x".format(it) }
         waiting[token] = entry
+        val handle = PortalParent.handleOf(entry.request.parentWindow)
         main.post {
-            runCatching { app.startActivity(PortalActivity.intentOf(app, token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                .onFailure {
-                    Log.w(TAG, "portal: ${it.message}")
-                    onAnswered(token, false)
-                }
+            if (handle == null) return@post showFor(token, null)
+            app.windows.findActivityOfHandle(handle) { showFor(token, it) }
         }
+    }
+
+    // Over the parent window's task when the app named one (the way xdg_toplevel.set_parent places a dialog: the
+    // picker and the question open in that task, on its display); else a task of its own.
+    private fun showFor(token: String, parent: Activity?) {
+        if (waiting[token] == null) return
+        val intent = PortalActivity.intentOf(app, token)
+        runCatching { parent?.startActivity(intent) ?: app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure {
+                Log.w(TAG, "portal: ${it.message}")
+                onAnswered(token, false)
+            }
     }
 
     // By isDirectory: files of the storage are in the home already, other documents are copied in; a folder

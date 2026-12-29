@@ -32,6 +32,7 @@ class Tray;
 class Selection;
 class PrimarySelection;
 class Dnd;
+class Foreign;
 
 struct ServerConfig {
     double density = 1.0;
@@ -65,6 +66,7 @@ public:
     Selection& selection() const { return *selection_; }
     PrimarySelection& primarySelection() const { return *primarySelection_; }
     Dnd& dnd() const { return *dnd_; }
+    Foreign& foreign() const { return *foreign_; }
 
     int addSocketFd(int listeningFd);
     void dispatch(int timeoutMs);
@@ -78,6 +80,13 @@ public:
     void addWindow(Window* window);
     void removeWindow(Window* window);
     Window* findWindow(WindowId id) const;
+    // xdg-foreign: the window an exported handle names (0: none), for the portals' parent_window.
+    WindowId windowOfHandle(const std::string& handle) const;
+    // xdg-dialog: the deepest mapped modal dialog of [window] (null: none); the window gets no input meanwhile.
+    Window* modalOf(const Window& window) const;
+    bool isBlockedByModal(WindowId id) const;
+    // A click or a focus on a window with a modal dialog brings the dialog forward; false when it has none.
+    bool raiseModalOf(WindowId id);
     void schedulePresent(Window& window);
     void onSurfaceCreated(Surface& surface);
     void onSurfaceCommitted(Surface& surface);
@@ -157,6 +166,7 @@ private:
     std::unique_ptr<Selection> selection_;
     std::unique_ptr<PrimarySelection> primarySelection_;
     std::unique_ptr<Dnd> dnd_;
+    std::unique_ptr<Foreign> foreign_;
     std::map<WindowId, Window*> windows_;
     std::map<std::string, KeyGrabs> keyGrabs_;
     bool isAlwaysServerSide_ = false;

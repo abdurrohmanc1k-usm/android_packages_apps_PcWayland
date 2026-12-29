@@ -27,6 +27,19 @@ object Portal {
     const val MAX_REMOTES = 4
 }
 
+/**
+ * The portals' parent_window: "wayland:<handle>" names a window exported with xdg-foreign (zxdg_exporter_v2); an X11
+ * window ("x11:<xid>") or anything else names none Android can place a dialog over.
+ */
+object PortalParent {
+    private const val WAYLAND_PREFIX = "wayland:"
+    private val HANDLE = Regex("[A-Za-z0-9._-]{1,128}")
+
+    /** The xdg-foreign handle of [parentWindow]; null for an empty, X11 or malformed one. */
+    fun handleOf(parentWindow: String): String? =
+        parentWindow.takeIf { it.startsWith(WAYLAND_PREFIX) }?.removePrefix(WAYLAND_PREFIX)?.takeIf { HANDLE.matches(it) }
+}
+
 /** A shortcut an app asks for (GlobalShortcuts' BindShortcuts): its id, what it does, the keys it would like. */
 data class ShortcutWish(val id: String, val description: String, val trigger: String)
 
@@ -65,6 +78,9 @@ data class ShortcutBinding(
 sealed interface PortalRequest {
     val id: Long
 
+    /** The portal's parent_window of the app's window ("wayland:<handle>"); empty when it named none. */
+    val parentWindow: String get() = ""
+
     /** Files (or one folder) to open, through Android's document picker. */
     data class OpenFiles(
         override val id: Long,
@@ -73,17 +89,24 @@ sealed interface PortalRequest {
         val isMultiple: Boolean,
         val isDirectory: Boolean,
         val mimeTypes: List<String>,
+        override val parentWindow: String = "",
     ) : PortalRequest
 
     /** A file to save, named [name], made by the picker in the person's storage. */
-    data class SaveFile(override val id: Long, val home: String, val title: String, val name: String, val mimeType: String) :
-        PortalRequest
+    data class SaveFile(
+        override val id: Long,
+        val home: String,
+        val title: String,
+        val name: String,
+        val mimeType: String,
+        override val parentWindow: String = "",
+    ) : PortalRequest
 
     /** The screen, saved into the home's Pictures/Screenshots. */
     data class Screenshot(override val id: Long, val home: String) : PortalRequest
 
     /** The PDF in the line's fd, for Android's print framework. */
-    data class Print(override val id: Long, val title: String) : PortalRequest
+    data class Print(override val id: Long, val title: String, override val parentWindow: String = "") : PortalRequest
 
     /** Keeps the screen on ([isIdle]) or the device awake ([isSuspend]) until [Uninhibit] of the same id. */
     data class Inhibit(override val id: Long, val isIdle: Boolean, val isSuspend: Boolean) : PortalRequest
@@ -94,13 +117,23 @@ sealed interface PortalRequest {
      * The whole of [display], for a Linux app's screen cast (ScreenCast's Start), once the person agrees. [appId] is
      * the app's, as xdg-desktop-portal knows it (often empty outside Flatpak).
      */
-    data class ScreenCastStart(override val id: Long, val appId: String, val display: Int) : PortalRequest
+    data class ScreenCastStart(
+        override val id: Long,
+        val appId: String,
+        val display: Int,
+        override val parentWindow: String = "",
+    ) : PortalRequest
 
     /** The cast that [ScreenCastStart] of the same id started is over (the portal session closed). */
     data class ScreenCastStop(override val id: Long) : PortalRequest
 
     /** Global shortcuts the app wants (BindShortcuts): the person allows the ones Android does not know yet. */
-    data class ShortcutsBind(override val id: Long, val appId: String, val shortcuts: List<ShortcutWish>) : PortalRequest
+    data class ShortcutsBind(
+        override val id: Long,
+        val appId: String,
+        val shortcuts: List<ShortcutWish>,
+        override val parentWindow: String = "",
+    ) : PortalRequest
 
     /** The app's bindings, without a dialog (ListShortcuts before BindShortcuts). */
     data class ShortcutsList(override val id: Long, val appId: String) : PortalRequest
@@ -112,7 +145,7 @@ sealed interface PortalRequest {
     data class ShortcutsConfigure(override val id: Long, val appId: String) : PortalRequest
 
     /** RemoteDesktop's Start: the app may type into the focused Linux window of its container, once the person agrees. */
-    data class RemoteStart(override val id: Long, val appId: String) : PortalRequest
+    data class RemoteStart(override val id: Long, val appId: String, override val parentWindow: String = "") : PortalRequest
 
     /** A key of the remote session [id]: an evdev code, or an X keysym when [isKeysym]. No answer. */
     data class RemoteKey(override val id: Long, val value: Int, val isKeysym: Boolean, val isPressed: Boolean) : PortalRequest
@@ -128,6 +161,7 @@ sealed interface PortalRequest {
         val body: String,
         val denyLabel: String,
         val grantLabel: String,
+        override val parentWindow: String = "",
     ) : PortalRequest
 
     companion object {
@@ -140,34 +174,41 @@ sealed interface PortalRequest {
 
         private val READERS: Map<String, (BridgeMessage, Long) -> PortalRequest?> = mapOf(
             "open_file" to { m, id ->
-                homeOf(m)?.let { OpenFiles(id, it, titleOf(m), m.flag("multiple"), m.flag("directory"), typesOf(m)) }
+                homeOf(m)?.let {
+                    OpenFiles(id, it, titleOf(m), m.flag("multiple"), m.flag("directory"), typesOf(m), parentOf(m))
+                }
             },
             "save_file" to { m, id ->
-                homeOf(m)?.let { SaveFile(id, it, titleOf(m), OpenWith.safeNameOf(m.string("name").orEmpty()), mimeOf(m)) }
+                homeOf(m)?.let {
+                    SaveFile(id, it, titleOf(m), OpenWith.safeNameOf(m.string("name").orEmpty()), mimeOf(m), parentOf(m))
+                }
             },
             "screenshot" to { m, id -> homeOf(m)?.let { Screenshot(id, it) } },
-            "print" to { m, id -> Print(id, titleOf(m)) },
+            "print" to { m, id -> Print(id, titleOf(m), parentOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },
             "uninhibit" to { _, id -> Uninhibit(id) },
             "screencast_start" to { m, id ->
-                ScreenCastStart(id, textOf(m, "app_id").take(MAX_APP_ID_CHARS), (m.long("display") ?: 0L).toInt())
+                ScreenCastStart(id, textOf(m, "app_id").take(MAX_APP_ID_CHARS), (m.long("display") ?: 0L).toInt(), parentOf(m))
                     .takeIf { it.display == Portal.CAST_DISPLAY }
             },
             "screencast_stop" to { _, id -> ScreenCastStop(id) },
-            "shortcuts_bind" to { m, id -> ShortcutsBind(id, appIdOf(m), wishesOf(m)) },
+            "shortcuts_bind" to { m, id -> ShortcutsBind(id, appIdOf(m), wishesOf(m), parentOf(m)) },
             "shortcuts_list" to { m, id -> ShortcutsList(id, appIdOf(m)) },
             "shortcuts_active" to { m, id ->
                 ShortcutsActive(id, appIdOf(m), stringsOf(m, "ids").distinct().take(Portal.MAX_SHORTCUTS))
             },
             "shortcuts_configure" to { m, id -> ShortcutsConfigure(id, appIdOf(m)) },
-            "remote_start" to { m, id -> RemoteStart(id, appIdOf(m)).takeIf { m.flag("keyboard") } },
+            "remote_start" to { m, id -> RemoteStart(id, appIdOf(m), parentOf(m)).takeIf { m.flag("keyboard") } },
             "remote_key" to { m, id ->
                 val keysym = m.long("keysym")
                 (keysym ?: m.long("keycode"))?.let { RemoteKey(id, it.toInt(), keysym != null, m.flag("pressed")) }
             },
             "remote_stop" to { _, id -> RemoteStop(id) },
             "access" to { m, id ->
-                Access(id, titleOf(m), textOf(m, "subtitle"), textOf(m, "body"), textOf(m, "deny_label"), textOf(m, "grant_label"))
+                Access(
+                    id, titleOf(m), textOf(m, "subtitle"), textOf(m, "body"), textOf(m, "deny_label"), textOf(m, "grant_label"),
+                    parentOf(m),
+                )
             },
         )
 
@@ -180,6 +221,8 @@ sealed interface PortalRequest {
         private fun homeOf(message: BridgeMessage) = message.string("home")?.takeIf { HOME.matches(it) && ".." !in it }
 
         private fun titleOf(message: BridgeMessage) = textOf(message, "title")
+
+        private fun parentOf(message: BridgeMessage) = textOf(message, "parent_window")
 
         private fun appIdOf(message: BridgeMessage) = textOf(message, "app_id").take(MAX_APP_ID_CHARS)
 

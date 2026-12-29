@@ -43,6 +43,7 @@ int onPrint(sd_bus_message* m, void* userdata, sd_bus_error*) {
     uint64_t id = portal.nextId();
     JsonObject line;
     line.text("type", "portal.print").number("id", int64_t(id)).text("title", title).number("fd", 0).number("fds", 1);
+    line.text("parent_window", parent);
     return portal.ask(m, handle, id, line, nullptr, fd);
 }
 

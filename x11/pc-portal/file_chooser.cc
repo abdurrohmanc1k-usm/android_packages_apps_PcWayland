@@ -79,11 +79,12 @@ std::string home() {
 struct Call {
     const char* handle = nullptr;
     const char* title = nullptr;
+    const char* parent = nullptr;  // "wayland:<xdg-foreign handle>", "x11:<xid>" or empty
 };
 
 int readCall(sd_bus_message* m, Call& call) {
-    const char *appId = nullptr, *parent = nullptr;
-    return sd_bus_message_read(m, "osss", &call.handle, &appId, &parent, &call.title);
+    const char* appId = nullptr;
+    return sd_bus_message_read(m, "osss", &call.handle, &appId, &call.parent, &call.title);
 }
 
 int onOpenFile(sd_bus_message* m, void* userdata, sd_bus_error*) {
@@ -101,6 +102,7 @@ int onOpenFile(sd_bus_message* m, void* userdata, sd_bus_error*) {
     uint64_t id = portal.nextId();
     JsonObject line;
     line.text("type", "portal.open_file").number("id", int64_t(id)).text("home", home()).text("title", call.title);
+    line.text("parent_window", call.parent);
     line.flag("multiple", isMultiple).flag("directory", isDirectory).raw("types", typesJsonOf(types));
     return portal.ask(m, call.handle, id, line, writeUris);
 }
@@ -120,6 +122,7 @@ int onSaveFile(sd_bus_message* m, void* userdata, sd_bus_error*) {
     uint64_t id = portal.nextId();
     JsonObject line;
     line.text("type", "portal.save_file").number("id", int64_t(id)).text("home", home()).text("title", call.title);
+    line.text("parent_window", call.parent);
     line.text("name", name).text("mime", current.mimes.empty() ? "" : current.mimes.front());
     return portal.ask(m, call.handle, id, line, writeUris);
 }

@@ -428,17 +428,10 @@ struct ToplevelRequests {
     static void setParent(wl_client*, wl_resource* r, wl_resource* parentResource) {
         XdgToplevel* t = self(r);
         if (!t) return;
-        if (t->parent_) wl_list_remove(&t->parentDestroyed_.link);
-        t->parent_ = parentResource ? XdgToplevel::from(parentResource) : nullptr;
-        if (t->parent_) {
-            t->parentDestroyed_.notify = [](wl_listener* l, void*) {
-                XdgToplevel* child = wl_container_of(l, child, parentDestroyed_);
-                wl_list_remove(&child->parentDestroyed_.link);
-                child->parent_ = nullptr;
-            };
-            wl_resource_add_destroy_listener(t->parent_->resource_, &t->parentDestroyed_);
+        XdgToplevel* parent = parentResource ? XdgToplevel::from(parentResource) : nullptr;
+        if (!t->setParentToplevel(parent)) {
+            wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "the parent is the toplevel or its child");
         }
-        t->notifyChanged();
     }
 
     static void setTitle(wl_client*, wl_resource* r, const char* title) {
@@ -566,6 +559,7 @@ XdgToplevel* XdgToplevel::from(wl_resource* resource) {
 void XdgToplevel::onResourceDestroyed(wl_resource* resource) {
     XdgToplevel* toplevel = from(resource);
     if (toplevel->parent_) wl_list_remove(&toplevel->parentDestroyed_.link);
+    if (toplevel->dialog_) wl_resource_set_user_data(toplevel->dialog_, nullptr);
     if (toplevel->decoration_) wl_resource_set_user_data(toplevel->decoration_, nullptr);
     if (toplevel->xdg_) {
         Surface* surface = toplevel->xdg_->surface();
@@ -679,6 +673,24 @@ void XdgToplevel::applyIcon() {
     pendingIcon_.reset();
     if (!window_ || !window_->hasAnnounced) return;
     xdg_->server().scene().onWindowIcon(window_->id(), icon_);
+}
+
+bool XdgToplevel::setParentToplevel(XdgToplevel* parent) {
+    for (const XdgToplevel* ancestor = parent; ancestor; ancestor = ancestor->parent_) {
+        if (ancestor == this) return false;
+    }
+    if (parent_) wl_list_remove(&parentDestroyed_.link);
+    parent_ = parent;
+    if (parent_) {
+        parentDestroyed_.notify = [](wl_listener* l, void*) {
+            XdgToplevel* child = wl_container_of(l, child, parentDestroyed_);
+            wl_list_remove(&child->parentDestroyed_.link);
+            child->parent_ = nullptr;
+        };
+        wl_resource_add_destroy_listener(parent_->resource_, &parentDestroyed_);
+    }
+    notifyChanged();
+    return true;
 }
 
 void XdgToplevel::notifyChanged() {

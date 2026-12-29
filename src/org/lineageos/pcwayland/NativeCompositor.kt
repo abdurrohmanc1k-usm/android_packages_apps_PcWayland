@@ -25,6 +25,8 @@ object NativeCompositor {
         fun onWindowUnmapped(window: Int)
         // The host pid of the window's client, asked with nativeAskClientPid (0 when unknown).
         fun onWindowClientPid(window: Int, pid: Int)
+        // The window nativeAskHandleWindow's [ticket] asked for (0: no window has that xdg-foreign handle).
+        fun onHandleWindow(ticket: Int, window: Int) {}
         fun onWindowRequest(window: Int, request: WindowRequest)
         // xdg_toplevel.set_fullscreen named the output of Android display [displayId]: the window goes there.
         fun onWindowDisplayRequest(window: Int, displayId: Int) {}
@@ -116,6 +118,9 @@ object NativeCompositor {
 
     @JvmStatic
     fun onWindowClientPid(window: Int, pid: Int) = onMain { onWindowClientPid(window, pid) }
+
+    @JvmStatic
+    fun onHandleWindow(ticket: Int, window: Int) = onMain { onHandleWindow(ticket, window) }
 
     @JvmStatic
     fun onWindowRequest(window: Int, request: Int) {
@@ -247,6 +252,7 @@ object NativeCompositor {
     @JvmStatic external fun nativeClose(window: Int)
     @JvmStatic external fun nativeForceClose(window: Int)
     @JvmStatic external fun nativeAskClientPid(window: Int)
+    @JvmStatic external fun nativeAskHandleWindow(ticket: Int, handle: String)
     @JvmStatic external fun nativeMotion(window: Int, x: Float, y: Float, timeMs: Long)
     @JvmStatic external fun nativeButton(window: Int, button: Int, isPressed: Boolean, timeMs: Long)
     @JvmStatic external fun nativeAxis(window: Int, axis: Int, value: Float, value120: Int, source: Int, timeMs: Long)

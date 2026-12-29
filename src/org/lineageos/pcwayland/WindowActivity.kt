@@ -245,10 +245,11 @@ open class WindowActivity : Activity() {
         NativeCompositor.nativeStates(window, isMaximized, isFullscreen, isStopped)
     }
 
-    // Key repeats come from the client (wl_keyboard.repeat_info); system keys stay with Android, and so do the
-    // keys Android acts on only when the focused window leaves them unhandled (ANDROID_KEYS).
+    // Key repeats come from the client (wl_keyboard.repeat_info); system keys stay with Android, except the Menu
+    // and media keys (SYSTEM_KEYS_FOR_LINUX), and so do the keys Android acts on only when the focused window
+    // leaves them unhandled (ANDROID_KEYS).
     private fun sendKey(event: KeyEvent, isPressed: Boolean): Boolean {
-        if (event.isSystem || event.keyCode in ANDROID_KEYS || window == 0) return false
+        if (isKeptByAndroid(event) || event.keyCode in ANDROID_KEYS || window == 0) return false
         if (isLeftToAndroid(event, isPressed)) return false
         val keyName = KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_")
         val code = KeymapTable.evdevCodeOf(event.scanCode, keyName, (application as WaylandApp).keyboards.layout) ?: return false
@@ -256,6 +257,8 @@ open class WindowActivity : Activity() {
         NativeCompositor.nativeKey(window, code, isPressed, event.eventTime)
         return true
     }
+
+    private fun isKeptByAndroid(event: KeyEvent) = event.isSystem && event.keyCode !in SYSTEM_KEYS_FOR_LINUX
 
     /**
      * Ctrl+Space (with Shift, the previous language) is Android's language switch, and KeyGestureController
@@ -279,5 +282,12 @@ open class WindowActivity : Activity() {
         // Print Screen is Android's screenshot: KeyGestureController takes it after the app (its unhandled
         // stage), so a Linux window that passed it on to its client left the screenshot key dead (#476).
         private val ANDROID_KEYS = setOf(KeyEvent.KEYCODE_SYSRQ)
+
+        // KeyEvent.isSystem keys that are the focused app's: Menu (the context menu key) and the media keys,
+        // which reach the Linux client only while its window has the focus. Home, Back, volume and power stay.
+        private val SYSTEM_KEYS_FOR_LINUX = setOf(
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_STOP,
+        )
     }
 }

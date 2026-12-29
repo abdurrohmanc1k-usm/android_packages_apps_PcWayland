@@ -66,4 +66,5 @@
     <string name="remote_active">%1$s can type in Linux windows</string>
     <string name="remote_active_text">Tap Stop to end it.</string>
     <string name="remote_stop">Stop</string>
+    <string name="compositor_channel">Linux apps are running</string>
 </resources>

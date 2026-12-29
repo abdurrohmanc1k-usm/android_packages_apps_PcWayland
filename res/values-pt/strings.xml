@@ -66,4 +66,5 @@
     <string name="remote_active">%1$s pode digitar nas janelas Linux</string>
     <string name="remote_active_text">Toque em Parar para encerrar.</string>
     <string name="remote_stop">Parar</string>
+    <string name="compositor_channel">Apps Linux em execução</string>
 </resources>

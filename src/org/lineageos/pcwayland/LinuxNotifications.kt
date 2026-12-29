@@ -9,7 +9,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
-import android.system.Os
 import android.text.Html
 import android.util.Log
 import org.lineageos.pcwayland.core.AppShortcut
@@ -164,23 +163,9 @@ class LinuxNotifications(private val app: WaylandApp) : BridgeHandler {
         listOfNotNull(notification.image, notification.icon).firstNotNullOfOrNull { decode(it, fds) }
 
     private fun decode(picture: BridgePicture, fds: List<FileDescriptor>): Bitmap? {
-        val bytes = bytesOf(fds.getOrNull(picture.fd) ?: return null) ?: return null
+        val bytes = BridgeFiles.read(fds.getOrNull(picture.fd) ?: return null, MAX_PICTURE_BYTES) ?: return null
         return IconBitmaps.decode(TrayIcon(picture.format, picture.width, picture.height, bytes), PICTURE_PX)
     }
-
-    // pread: the memfd's offset is the sender's, already at the end.
-    private fun bytesOf(fd: FileDescriptor): ByteArray? = runCatching {
-        val size = Os.fstat(fd).st_size
-        if (size <= 0 || size > MAX_PICTURE_BYTES) return null
-        val bytes = ByteArray(size.toInt())
-        var done = 0
-        while (done < bytes.size) {
-            val count = Os.pread(fd, bytes, done, bytes.size - done, done.toLong())
-            if (count <= 0) return null
-            done += count
-        }
-        bytes
-    }.getOrNull()
 
     // The spec's markup (b, i, u, a; img has no place here) and its line breaks.
     private fun textOf(markup: String): CharSequence =

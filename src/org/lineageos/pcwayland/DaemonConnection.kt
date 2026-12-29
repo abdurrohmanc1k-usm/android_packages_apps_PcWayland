@@ -29,6 +29,11 @@ class LocalSocketTransport(private val socket: LocalSocket) : DaemonTransport<Fi
 
     override fun takeFd(): FileDescriptor? = pendingFds?.firstOrNull().also { pendingFds = null }
 
+    // SO_RCVTIMEO: a read past it fails with an IOException (EAGAIN) from LocalSocketImpl.
+    override fun setReadTimeout(ms: Int) {
+        socket.soTimeout = ms
+    }
+
     override fun close() = socket.close()
 }
 

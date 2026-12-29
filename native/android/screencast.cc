@@ -4,6 +4,7 @@
 #include <android/hardware_buffer_jni.h>
 #include <cros_gralloc_handle.h>
 #include <log/log.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <vndk/hardware_buffer.h>
@@ -24,7 +25,13 @@ constexpr uint32_t kMessageBuffer = 1;
 constexpr uint32_t kMessageFrame = 2;
 constexpr uint32_t kMessageRelease = 3;
 constexpr uint32_t kMessageClear = 4;
+constexpr uint32_t kMessageCursorImage = 5;
+constexpr uint32_t kMessageCursorMove = 6;
 constexpr uint32_t kMaxPlanes = 4;
+// DRM's ABGR8888: the bytes of an Android ARGB_8888 bitmap (R, G, B, A in memory).
+constexpr uint32_t kCursorFormat = 'A' | 'B' << 8 | '2' << 16 | '4' << 24;
+// pc-screencast takes no bigger bitmap (its cursor meta holds 64 x 64).
+constexpr uint32_t kCursorMaxSide = 64;
 
 struct CastMessage {
     uint32_t type;
@@ -42,7 +49,8 @@ struct CastMessage {
 static_assert(sizeof(CastMessage) == 80, "the cast socket's message is 80 bytes on both sides");
 static_assert(kMaxPlanes == DRV_MAX_PLANES);
 
-bool sendMessage(int socket, const CastMessage& message, const int* fds, uint32_t count) {
+// A droppable message (the pointer's place) is never waited for: a container that reads slowly misses some.
+bool sendMessage(int socket, const CastMessage& message, const int* fds, uint32_t count, bool isDroppable = false) {
     iovec part = {const_cast<CastMessage*>(&message), sizeof message};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * kMaxPlanes)] = {};
     msghdr header{};
@@ -58,8 +66,9 @@ bool sendMessage(int socket, const CastMessage& message, const int* fds, uint32_
         std::memcpy(CMSG_DATA(c), fds, sizeof(int) * count);
     }
     for (;;) {
-        ssize_t n = sendmsg(socket, &header, MSG_NOSIGNAL);
+        ssize_t n = sendmsg(socket, &header, MSG_NOSIGNAL | (isDroppable ? MSG_DONTWAIT : 0));
         if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EAGAIN && isDroppable) return true;
         return n == ssize_t(sizeof message);
     }
 }
@@ -111,6 +120,41 @@ jboolean nativeSendClear(JNIEnv*, jclass, jint socket) {
     return sendMessage(socket, message, nullptr, 0);
 }
 
+// The pointer's picture: the pixels ride in a memfd of their own (its only plane), the hotspot in `offsets`.
+jboolean nativeSendCursorImage(JNIEnv* env, jclass, jint socket, jint width, jint height, jint hotX, jint hotY,
+                               jbyteArray pixels) {
+    if (width <= 0 || height <= 0 || uint32_t(width) > kCursorMaxSide || uint32_t(height) > kCursorMaxSide) return false;
+    size_t size = size_t(width) * size_t(height) * 4;
+    if (!pixels || size_t(env->GetArrayLength(pixels)) < size) return false;
+    int fd = memfd_create("pc-cursor", MFD_CLOEXEC);
+    if (fd < 0) return false;
+    jbyte* bytes = env->GetByteArrayElements(pixels, nullptr);
+    bool isWritten = bytes && write(fd, bytes, size) == ssize_t(size);
+    if (bytes) env->ReleaseByteArrayElements(pixels, bytes, JNI_ABORT);
+    CastMessage message{};
+    message.type = kMessageCursorImage;
+    message.width = uint32_t(width);
+    message.height = uint32_t(height);
+    message.format = kCursorFormat;
+    message.planes = 1;
+    message.strides[0] = uint32_t(width) * 4;
+    message.offsets[0] = uint32_t(hotX);
+    message.offsets[1] = uint32_t(hotY);
+    bool isSent = isWritten && sendMessage(socket, message, &fd, 1);
+    close(fd);
+    return isSent;
+}
+
+// The pointer's place on the display, in pixels; `format` is 1 while the pointer is on it.
+jboolean nativeSendCursorMove(JNIEnv*, jclass, jint socket, jint x, jint y, jboolean isVisible) {
+    CastMessage message{};
+    message.type = kMessageCursorMove;
+    message.width = uint32_t(x);
+    message.height = uint32_t(y);
+    message.format = isVisible ? 1 : 0;
+    return sendMessage(socket, message, nullptr, 0, true);
+}
+
 // Blocks for the container's next release: its slot, or -1 once the socket ends (the container closed it, or
 // ScreenCastSession shut it down).
 jint nativeReadRelease(JNIEnv*, jclass, jint socket) {
@@ -127,6 +171,8 @@ const JNINativeMethod kMethods[] = {
     {"nativeSendBuffer", "(IILandroid/hardware/HardwareBuffer;)Z", reinterpret_cast<void*>(nativeSendBuffer)},
     {"nativeSendFrame", "(IIJJ)Z", reinterpret_cast<void*>(nativeSendFrame)},
     {"nativeSendClear", "(I)Z", reinterpret_cast<void*>(nativeSendClear)},
+    {"nativeSendCursorImage", "(IIIII[B)Z", reinterpret_cast<void*>(nativeSendCursorImage)},
+    {"nativeSendCursorMove", "(IIIZ)Z", reinterpret_cast<void*>(nativeSendCursorMove)},
     {"nativeReadRelease", "(I)I", reinterpret_cast<void*>(nativeReadRelease)},
 };
 

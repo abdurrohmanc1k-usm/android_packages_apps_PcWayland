@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "wl/data_source.h"
+
 namespace pcwl {
 
 class Server;
@@ -29,17 +31,20 @@ public:
     // Bookkeeping for the bound resources (called from the protocol handlers).
     void addDevice(wl_resource* device);
     void removeDevice(wl_resource* device);
-    void setSelection(wl_client* client, wl_resource* source);
-    void onSourceDestroyed(wl_resource* source);
-    void receive(wl_resource* source, const char* mime, int fd);
+    void setSelection(wl_client* client, DataSource* source);
+    void onSourceDestroyed(DataSource* source);
+    void receive(DataSource* source, const char* mime, int fd);
+    // The source that holds the selection now (null: none).
+    DataSource* source() const { return source_; }
 
 private:
     void sendSelectionTo(wl_resource* device);
+    void announce();
 
-    [[maybe_unused]] Server& server_;  // kept for the protocol handlers, like the other managers
+    Server& server_;
     std::vector<wl_resource*> devices_;
     wl_client* focus_ = nullptr;
-    wl_resource* source_ = nullptr;
+    DataSource* source_ = nullptr;
 };
 
 }  // namespace pcwl

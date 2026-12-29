@@ -13,11 +13,18 @@ class WaylandApp : Application() {
     lateinit var clipboard: ClipboardSync
         private set
 
+    /** The displays' popup overlays: Linux menus and tooltips past their window's edges. */
+    lateinit var popups: PopupOverlays
+        private set
+
     /** The containers' notifications (a service of the bridge, which CompositorService serves). */
     val notifications by lazy { LinuxNotifications(this) }
 
     /** The containers' screen readers: Orca's key grabs and TalkBack (another service of the bridge). */
     val a11y by lazy { LinuxA11y(this) }
+
+    /** The containers' media players, as MediaSessions (another service of the bridge). */
+    val mpris by lazy { LinuxMpris(this) }
 
     /** The containers' xdg-desktop-portal backend (another service of the bridge). */
     val portal by lazy { LinuxPortal(this) }
@@ -34,6 +41,8 @@ class WaylandApp : Application() {
         keyboards = KeyboardLayouts(this)
         clipboard = ClipboardSync(this) { windows.focusedHome() }
         NativeCompositor.listener = windows
+        popups = PopupOverlays(this, windows)
+        NativeCompositor.popupListener = popups
         NativeCompositor.trayListener = TrayHub
         InputDevices.watch(this)
         if (CompositorService.isForThisUser()) startService(Intent(this, CompositorService::class.java))

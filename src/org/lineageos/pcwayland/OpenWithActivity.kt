@@ -21,7 +21,7 @@ class OpenWithActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val uri = intent.data ?: return finish()
-        if (!isAllowed(uri)) return finishWith(R.string.open_with_denied)
+        if (!isAllowed(this, uri)) return finishWith(R.string.open_with_denied)
         val catalog = AppCatalog(this)
         val type = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull() ?: DEFAULT_TYPE
         val chosen = intent.getStringExtra(LaunchActivity.EXTRA_SHORTCUT)?.let(catalog::find)
@@ -33,16 +33,6 @@ class OpenWithActivity : Activity() {
             .setItems(handlers.map { it.label }.toTypedArray()) { _, which -> open(handlers[which], uri) }
             .setOnCancelListener { finish() }
             .show()
-    }
-
-    // The sender must be able to read the file itself: this app (the system uid) reads any provider, and a
-    // copy lands in the shared storage, where other apps could read it.
-    private fun isAllowed(uri: Uri): Boolean = when (uri.scheme) {
-        "content" -> runCatching {
-            initialCaller.checkContentUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        "file" -> true // only taken when already in the shared storage (FileBridge)
-        else -> false
     }
 
     private fun open(entry: AppShortcut, uri: Uri) {
@@ -67,6 +57,16 @@ class OpenWithActivity : Activity() {
 
         /** The container's account when `list` did not name it (pc-containerd's default). */
         private const val DEFAULT_USER = "user"
+
+        // The sender must be able to read the file itself: this app (the system uid) reads any provider, and a
+        // copy lands in the shared storage, where other apps could read it.
+        fun isAllowed(activity: Activity, uri: Uri): Boolean = when (uri.scheme) {
+            "content" -> runCatching {
+                activity.initialCaller.checkContentUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+            "file" -> true // only taken when already in the shared storage (FileBridge)
+            else -> false
+        }
 
         /** The alias of a major type (text -> OpenWithText) in the manifest. */
         fun aliasOf(major: String) = "org.lineageos.pcwayland.OpenWith" + major.replaceFirstChar { it.uppercase() }

@@ -21,6 +21,7 @@ int onAccessDialog(sd_bus_message* m, void* userdata, sd_bus_error*) {
     JsonObject line;
     line.text("type", "portal.access").number("id", int64_t(id)).text("app_id", appId).text("title", title);
     line.text("subtitle", subtitle).text("body", body).text("deny_label", denyLabel).text("grant_label", grantLabel);
+    line.text("parent_window", parent);
     return portal.ask(m, handle, id, line, nullptr);
 }
 

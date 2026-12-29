@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import org.lineageos.pcwayland.core.Bounds
 import org.lineageos.pcwayland.core.KeymapTable
 import org.lineageos.pcwayland.core.WindowPlacement
@@ -44,7 +45,9 @@ open class WindowActivity : Activity() {
         }
         view = WaylandView(this, window).also { setContentView(it) }
         hub.attach(window, this)
+        setIdleInhibited(hub.isIdleInhibited(window))
         updateTaskDescription()
+        applyKeyboardCapture()
     }
 
     override fun onStart() {
@@ -60,6 +63,7 @@ open class WindowActivity : Activity() {
     override fun onMovedToDisplay(displayId: Int, config: Configuration) {
         super.onMovedToDisplay(displayId, config)
         NativeCompositor.nativeSetWindowDisplay(window, displayId)
+        view?.refreshPopupPlace()
     }
 
     // A Linux screen reader of the window's container reads it: the window announces itself once (Android says
@@ -102,11 +106,14 @@ open class WindowActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         sendDisplay()
         sendStates()
+        // Moved, resized or its display's bars changed: popups open from the new place.
+        view?.refreshPopupPlace()
     }
 
     override fun onDestroy() {
         dismissNotResponding()
         fit.stop()
+        hub.recordOf(window)?.isKeyboardCaptured = false
         hub.detach(window, this)
         if (isFinishing && !isFinishingByClient && window != 0) hub.onRemovedBySystem(window)
         super.onDestroy()
@@ -119,9 +126,30 @@ open class WindowActivity : Activity() {
     fun updateTaskDescription() {
         val record = hub.recordOf(window) ?: return
         val label = record.title.ifEmpty { record.appId }
-        val icon = AppCatalog(this).bitmapForAppId(record.appId)
+        // The icon the app gave its window wins; without one (or after it took it back) it is the desktop file's.
+        val icon = record.clientIcon ?: AppCatalog(this).bitmapForAppId(record.appId)
         @Suppress("DEPRECATION")
         setTaskDescription(ActivityManager.TaskDescription(label, icon))
+    }
+
+    /**
+     * Keyboard capture follows the client's shortcuts inhibitor (Android 17, CAPTURE_KEYBOARD): the system then leaves
+     * Alt+Tab, Meta and Ctrl+Alt to the window. The user leaves it with a long Esc, which closes the task, or by
+     * moving to another window; the compositor is told when the system turns it off.
+     */
+    fun applyKeyboardCapture() {
+        val isCaptured = hub.recordOf(window)?.isKeyboardCaptured == true
+        // getWindow(): `window` is the compositor's id here.
+        val attributes = getWindow().attributes
+        if (attributes.hasKeyboardCapture() == isCaptured) return
+        attributes.setKeyboardCaptureEnabled(isCaptured)
+        getWindow().attributes = attributes
+    }
+
+    override fun onWindowAttributesChanged(params: android.view.WindowManager.LayoutParams) {
+        super.onWindowAttributesChanged(params)
+        val isWanted = hub.recordOf(window)?.isKeyboardCaptured == true
+        if (isWanted && !params.hasKeyboardCapture()) NativeCompositor.nativeKeyboardCaptureEnded(window)
     }
 
     /** The client did not answer a close in time: Close app ends it, Wait asks again later. */
@@ -157,6 +185,13 @@ open class WindowActivity : Activity() {
             WindowRequest.ACTIVATE to ::moveTaskToFront,
         )
         handlers.getValue(request)()
+    }
+
+    /** The screen stays on while a surface of the window holds an idle inhibitor (a video plays). */
+    fun setIdleInhibited(isInhibited: Boolean) {
+        val flags = getWindow()
+        if (isInhibited) flags.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else flags.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     // What the client asked while its Activity was not up yet: the display set_fullscreen named, then the request.
@@ -245,10 +280,11 @@ open class WindowActivity : Activity() {
         NativeCompositor.nativeStates(window, isMaximized, isFullscreen, isStopped)
     }
 
-    // Key repeats come from the client (wl_keyboard.repeat_info); system keys stay with Android, and so do the
-    // keys Android acts on only when the focused window leaves them unhandled (ANDROID_KEYS).
+    // Key repeats come from the client (wl_keyboard.repeat_info); system keys stay with Android, except the Menu
+    // and media keys (SYSTEM_KEYS_FOR_LINUX), and so do the keys Android acts on only when the focused window
+    // leaves them unhandled (ANDROID_KEYS).
     private fun sendKey(event: KeyEvent, isPressed: Boolean): Boolean {
-        if (event.isSystem || event.keyCode in ANDROID_KEYS || window == 0) return false
+        if (isKeptByAndroid(event) || event.keyCode in ANDROID_KEYS || window == 0) return false
         if (isLeftToAndroid(event, isPressed)) return false
         val keyName = KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_")
         val code = KeymapTable.evdevCodeOf(event.scanCode, keyName, (application as WaylandApp).keyboards.layout) ?: return false
@@ -256,6 +292,8 @@ open class WindowActivity : Activity() {
         NativeCompositor.nativeKey(window, code, isPressed, event.eventTime)
         return true
     }
+
+    private fun isKeptByAndroid(event: KeyEvent) = event.isSystem && event.keyCode !in SYSTEM_KEYS_FOR_LINUX
 
     /**
      * Ctrl+Space (with Shift, the previous language) is Android's language switch, and KeyGestureController
@@ -279,5 +317,12 @@ open class WindowActivity : Activity() {
         // Print Screen is Android's screenshot: KeyGestureController takes it after the app (its unhandled
         // stage), so a Linux window that passed it on to its client left the screenshot key dead (#476).
         private val ANDROID_KEYS = setOf(KeyEvent.KEYCODE_SYSRQ)
+
+        // KeyEvent.isSystem keys that are the focused app's: Menu (the context menu key) and the media keys,
+        // which reach the Linux client only while its window has the focus. Home, Back, volume and power stay.
+        private val SYSTEM_KEYS_FOR_LINUX = setOf(
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_STOP,
+        )
     }
 }

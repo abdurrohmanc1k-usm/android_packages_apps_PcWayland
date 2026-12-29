@@ -1,4 +1,5 @@
-// zwp_text_input_manager_v3 2: Android's input method types into Linux apps. The text-input focus follows
+// zwp_text_input_manager_v3 2 and zwp_text_input_manager_v1 (wl/text_input_v1.cc, Chromium and Electron without
+// flags, which map onto the same path): Android's input method types into Linux apps. The text-input focus follows
 // the keyboard focus; the enabled text input of the focused surface is reported to the scene (its kind,
 // its surrounding text, its cursor rectangle in window pixels), and what the input method does comes
 // back as one batch of preedit, commit, delete and action events closed by done. One text input is
@@ -36,6 +37,11 @@ struct ImeEdit {
     bool isSubmit = false;
 };
 
+class TextInput;
+
+// The zwp_text_input_manager_v1 global (wl/text_input_v1.cc).
+void createTextInputV1Global(wl_display* display, TextInput* owner);
+
 class TextInput {
 public:
     explicit TextInput(Seat& seat);
@@ -52,15 +58,40 @@ public:
     void onInputMethodChanged();
     void applyInputMethodEdit(const ImeEdit& edit) { sendEdit(window_, edit); }
 
-    // Bookkeeping for bound resources (Binding is one zwp_text_input_v3).
+    // What differs between the protocol versions: the events a client gets and when a binding takes the focus.
     struct Binding;
+    struct Dialect {
+        bool (*wantsFocus)(const Binding&, const Surface& focus);
+        void (*enter)(Binding&);
+        void (*leave)(Binding&);
+        void (*sendEdit)(Binding&, const ImeEdit&, bool canSubmit);
+    };
+    // One zwp_text_input_v3 or zwp_text_input_v1.
+    struct Binding {
+        TextInput* owner = nullptr;
+        wl_resource* resource = nullptr;
+        const Dialect* dialect = nullptr;
+        Surface* entered = nullptr;  // the surface of the last enter, until its leave
+        TextInputState state;
+        Surface* activated = nullptr;  // v1: the surface of the last activate, until deactivate
+        uint32_t clientSerial = 0;     // v1: the serial of the last commit_state
+        bool hasContentType = false;   // v1
+    };
+
+    // Bookkeeping for bound resources.
     void addBinding(Binding* binding);
     void removeBinding(Binding* binding);
     void onCommitted(Binding& binding, bool isChanged);
     void onInputPanel(Binding& binding, bool isShown);
+    // v1: activate and deactivate name the surface (and seat) themselves.
+    void onActivated(Binding& binding, Surface& surface);
+    void onDeactivated(Binding& binding);
+    // v1 reset: the text changed outside of the input method.
+    void onTextReset(Binding& binding);
 
 private:
     void enter(Binding& binding);
+    void leave(Binding& binding);
     void report(const TextInputFields& fields, bool isNewField = false);
     void reportToAndroid(const TextInputFields& fields, bool isNewField);
     std::optional<Rect> cursorInWindow(const TextInputFields& fields) const;

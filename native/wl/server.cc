@@ -7,6 +7,12 @@
 #include <ctime>
 
 #include "wl/activation.h"
+#include "wl/idle_inhibit.h"
+#include "wl/shortcuts_inhibit.h"
+#include "wl/toplevel_icon.h"
+#include "wl/dialog.h"
+#include "wl/foreign.h"
+#include "wl/data_control.h"
 #include "wl/dmabuf.h"
 #include "wl/dnd.h"
 #include "wl/outputs.h"
@@ -81,14 +87,20 @@ Server::Server(Scene& scene, ServerConfig config)
     wl_display_add_shm_format(display_, WL_SHM_FORMAT_XBGR8888);
     registerXdgShell(*this);
     registerDecorations(*this);
+    registerDialogs(*this);
+    foreign_ = std::make_unique<Foreign>(*this);
     outputs_ = std::make_unique<Outputs>(*this);
     seat_ = std::make_unique<Seat>(*this);
     dmabuf_ = std::make_unique<Dmabuf>(*this);
     activation_ = std::make_unique<Activation>(*this);
+    idleInhibit_ = std::make_unique<IdleInhibit>(*this);
+    toplevelIcons_ = std::make_unique<ToplevelIcons>(*this);
+    shortcutsInhibit_ = std::make_unique<ShortcutsInhibit>(*this);
     tray_ = std::make_unique<Tray>(*this);
     primarySelection_ = std::make_unique<PrimarySelection>(*this);
     dnd_ = std::make_unique<Dnd>(*this);
     selection_ = std::make_unique<Selection>(*this);
+    dataControl_ = std::make_unique<DataControl>(*this);
     throttleTimer_ = wl_event_loop_add_timer(loop_, &Server::onThrottleTimer, this);
     wl_event_source_timer_update(throttleTimer_, kThrottleMs);
 }
@@ -97,10 +109,15 @@ Server::~Server() {
     wl_display_destroy_clients(display_);
     if (throttleTimer_) wl_event_source_remove(throttleTimer_);
     frames_.clear();
+    dataControl_.reset();
     selection_.reset();
+    foreign_.reset();
     dnd_.reset();
     primarySelection_.reset();
     tray_.reset();
+    idleInhibit_.reset();
+    shortcutsInhibit_.reset();
+    toplevelIcons_.reset();
     activation_.reset();
     dmabuf_.reset();
     seat_.reset();
@@ -128,6 +145,7 @@ void Server::addWindow(Window* window) { windows_[window->id()] = window; }
 
 void Server::removeWindow(Window* window) {
     windows_.erase(window->id());
+    idleInhibit_->onWindowGone(window->id());
     std::erase(presentQueue_, window->id());
 }
 
@@ -141,12 +159,14 @@ void Server::onSurfaceCreated(Surface& surface) { surfaces_.push_back(&surface);
 void Server::onSurfaceCommitted(Surface& surface) {
     Window* window = surface.window();
     if (window && window->isPresentable()) schedulePresent(*window);
+    idleInhibit_->refresh();
 }
 
 void Server::onSurfaceDestroyed(Surface& surface) {
     std::erase(surfaces_, &surface);
     outputs_->onSurfaceGone(surface);
     seat_->onSurfaceGone(surface);
+    idleInhibit_->onSurfaceGone(surface);
     Window* window = surface.window();
     if (window && window->isPresentable()) schedulePresent(*window);
 }
@@ -180,6 +200,9 @@ void Server::presentNow(Window& window) {
         node.x = e.x;
         node.y = e.y;
         node.z = e.z;
+        node.windowX = e.windowX;
+        node.windowY = e.windowY;
+        node.isPopup = e.popup && e.popup->parent() && e.popup->parent()->toplevel();
         node.isVisible = e.isVisible;
         node.buffer = e.surface->hasContent() ? e.surface->buffer() : nullptr;
         node.hasNewBuffer = e.surface->takeNewBuffer() && node.buffer;
@@ -195,6 +218,7 @@ void Server::presentNow(Window& window) {
         if (std::find(shown.begin(), shown.end(), old) == shown.end()) frame.removed.push_back(old);
     }
     window.shownNodes = shown;
+    frame.hasPopupGrab = seat_->hasGrabIn(window);
     auto pending = std::make_unique<PendingFrame>();
     pending->window = window.id();
     collectFrameResources(window, *pending);
@@ -303,6 +327,33 @@ void Server::setWindowFocus(WindowId id, bool isFocused) {
     window->isFocused = isFocused;
     seat_->setKeyboardFocus(id, isFocused);
     window->toplevel().xdg()->scheduleConfigure();
+    if (isFocused) raiseModalOf(id);
+}
+
+WindowId Server::windowOfHandle(const std::string& handle) const { return foreign_->windowOf(handle); }
+
+Window* Server::modalOf(const Window& window) const {
+    for (const auto& entry : windows_) {
+        Window* candidate = entry.second;
+        const XdgToplevel& toplevel = candidate->toplevel();
+        if (!toplevel.isModal() || !candidate->isMapped() || toplevel.parent() != &window.toplevel()) continue;
+        Window* deeper = modalOf(*candidate);
+        return deeper ? deeper : candidate;
+    }
+    return nullptr;
+}
+
+bool Server::isBlockedByModal(WindowId id) const {
+    const Window* window = findWindow(id);
+    return window && modalOf(*window);
+}
+
+bool Server::raiseModalOf(WindowId id) {
+    const Window* window = findWindow(id);
+    Window* modal = window ? modalOf(*window) : nullptr;
+    if (!modal) return false;
+    if (modal->hasAnnounced) scene_.onWindowRequest(modal->id(), WindowRequest::Activate);
+    return true;
 }
 
 void Server::setWindowStates(WindowId id, bool isMaximized, bool isFullscreen, bool isSuspended) {
@@ -339,6 +390,12 @@ void Server::setDensity(double density) {
     DisplayInfo primary = outputs_->displayOf(kPrimaryDisplay);
     primary.density = density;
     setDisplay(primary);
+}
+
+void Server::setKeyRepeat(int32_t rate, int32_t delayMs) {
+    config_.repeatRate = rate;
+    config_.repeatDelayMs = delayMs;
+    seat_->sendRepeatInfo();
 }
 
 // Windows on the display hear its new scale and get a size in the new logical coordinates.

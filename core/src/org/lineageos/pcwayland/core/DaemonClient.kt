@@ -14,6 +14,9 @@ interface DaemonTransport<F> {
 
     /** The fd that came with the last line read, once. */
     fun takeFd(): F?
+
+    /** How long [readLine] may wait from now on, in ms (0: forever); past it the read fails with an IOException. */
+    fun setReadTimeout(ms: Int) {}
 }
 
 sealed interface DaemonResult<out T> {
@@ -43,7 +46,8 @@ data class LinuxAppAction(val id: String, val name: String, val argv: List<Strin
  * A desktop entry of a container, as `apps` lists it (version 2, PROTOCOL.md). [execArgs] is Exec with its
  * field codes, empty from a daemon that only answers version 1; [isHidden] is NoDisplay=true (opens files,
  * no launcher entry); [workDir] is Path=; [file] the desktop file inside the container; [source] "user",
- * "system", "flatpak" or "flatpak-user"; [user] the container's account, filled from `list`.
+ * "system", "flatpak" or "flatpak-user"; [user] the container's account, filled from `list`; [isMultiWindow] the
+ * desktop file says `SingleMainWindow=false` (`multi_window`): a second click may open a second copy.
  */
 /** The active VPN's netd network id (0 when there is none) and its name servers, as pc-containerd's `start` takes them. */
 data class VpnNetwork(val netId: Int, val dns: List<String>) {
@@ -73,6 +77,7 @@ data class LinuxApp(
     val flatpak: String? = null,
     val user: String = "",
     val isOwnHome: Boolean = false,
+    val isMultiWindow: Boolean = false,
 ) {
     /** Installed with Flatpak (its desktop file comes from Flatpak's exports), not as a package of the distro. */
     val isFlatpak: Boolean get() = source.startsWith("flatpak") || flatpak != null
@@ -88,6 +93,21 @@ data class IconFile<F>(val fd: F, val format: String)
 
 /** A command started with a pseudo terminal: its output is read from [pty] until the command ends. */
 data class PtyProcess<F>(val pid: Long, val pty: F)
+
+/** An app started with `exec` and `"track":true`: [launch] is the id for `launch_status`, null from a daemon that does not follow launches. */
+data class TrackedLaunch(val pid: Long, val launch: String?)
+
+/**
+ * How a followed launch ended (PROTOCOL.md, `exec` with `track`, and `launch_status`): its exit [status] (-1 when
+ * [signal] ended it), how long it ran and the end of its stderr.
+ */
+data class LaunchExit(val status: Int, val signal: Int, val elapsedMs: Long, val stderr: String) {
+    /** Ended with an error or by a signal; a status of 0 is a launcher that handed over to another process. */
+    val isFailure: Boolean get() = status != 0
+
+    /** The last [max] lines of [stderr] that are not blank. */
+    fun lastLines(max: Int): List<String> = stderr.lines().filter { it.isNotBlank() }.takeLast(max)
+}
 
 class DaemonClient<F>(private val transport: DaemonTransport<F>) {
     private var nextId = 1L
@@ -130,6 +150,48 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
         return request(fields) { reply -> (reply["pid"] as? Number)?.toLong() ?: 0L }
     }
 
+    /**
+     * Runs [argv] like [exec], followed by the daemon: the reply carries the launch id, and [awaitExit] then reads
+     * how it ended on this connection. Keep the connection for this launch only (PROTOCOL.md, `exec`).
+     */
+    fun execTracked(container: String, argv: List<String>, env: Map<String, String>, cwd: String? = null): DaemonResult<TrackedLaunch> {
+        val fields = mapOf("cmd" to "exec", "name" to container, "argv" to argv, "env" to env, "pty" to false, "track" to true) +
+            listOfNotNull(cwd?.let { "cwd" to it })
+        return request(fields) { reply ->
+            TrackedLaunch((reply["pid"] as? Number)?.toLong() ?: 0L, (reply["launch"] as? String)?.ifEmpty { null })
+        }
+    }
+
+    /**
+     * After [execTracked]: the `exit` event of the launch, when the command ends within [timeoutMs] (the daemon sends
+     * it only within 120 s). Null on a timeout, when the daemon hung up or sent something else.
+     */
+    fun awaitExit(timeoutMs: Int): LaunchExit? = try {
+        transport.setReadTimeout(timeoutMs)
+        readExitEvent()
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun readExitEvent(): LaunchExit? {
+        val launchId = nextId - 1
+        while (true) {
+            val line = transport.readLine() ?: return null
+            val event = Json.parseOrNull(line) as? Map<*, *> ?: return null
+            if (event["event"] != "exit" || (event["id"] as? Number)?.toLong() != launchId) continue
+            return event.toExit()
+        }
+    }
+
+    /**
+     * How the launch [launch] ended, waiting at most [waitMs] (10 s at most) for it; null in the result while it runs.
+     * Records are kept an hour (PROTOCOL.md, `launch_status`).
+     */
+    fun launchStatus(launch: String, waitMs: Int): DaemonResult<LaunchExit?> =
+        request(mapOf("cmd" to "launch_status", "launch" to launch, "wait_ms" to waitMs.coerceIn(0, MAX_STATUS_WAIT_MS))) { reply ->
+            reply.takeIf { it["state"] == "exited" }?.toExit()
+        }
+
     /** Runs [argv] as [user] ("root" or null for the container's user) with a pty to read its output from. */
     fun execPty(container: String, argv: List<String>, user: String?, env: Map<String, String> = emptyMap()): DaemonResult<PtyProcess<F>> {
         val fields = mapOf("cmd" to "exec", "name" to container, "argv" to argv, "env" to env, "pty" to true, "rows" to 50, "cols" to 200) +
@@ -170,6 +232,13 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
         }
     }
 
+    private fun Map<*, *>.toExit() = LaunchExit(
+        (this["status"] as? Number)?.toInt() ?: 0,
+        (this["signal"] as? Number)?.toInt() ?: 0,
+        (this["elapsed_ms"] as? Number)?.toLong() ?: 0L,
+        this["stderr"] as? String ?: "",
+    )
+
     private fun Map<*, *>.toContainer(): LinuxContainer? {
         val name = this["name"] as? String ?: return null
         return LinuxContainer(
@@ -202,6 +271,7 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
             file = this["file"] as? String ?: "",
             source = this["source"] as? String ?: "system",
             flatpak = (this["flatpak"] as? String)?.ifEmpty { null },
+            isMultiWindow = this["multi_window"] == true,
         )
     }
 
@@ -221,5 +291,8 @@ class DaemonClient<F>(private val transport: DaemonTransport<F>) {
 
         /** The `apps` reply version asked for (PROTOCOL.md, "apps"). */
         private const val APPS_VERSION = 2
+
+        /** The longest `wait_ms` `launch_status` takes. */
+        const val MAX_STATUS_WAIT_MS = 10_000
     }
 }

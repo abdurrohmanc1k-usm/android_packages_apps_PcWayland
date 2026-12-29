@@ -24,6 +24,7 @@
 #include "wl/gestures.h"
 #include "wl/seat.h"
 #include "wl/selection.h"
+#include "wl/shortcuts_inhibit.h"
 #include "wl/tablet.h"
 #include "wl/text_input.h"
 #include "wl/tray.h"
@@ -43,7 +44,8 @@ bool gHasStylus = false;
 
 struct Callbacks {
     jmethodID mapped, changed, unmapped, request, drag, sized, cursor, lock, trayItem, trayRemoved, clipboard, textInput,
-        inputPanel, dragStart, keyMonitor, clientPid, displayRequest;
+        inputPanel, dragStart, keyMonitor, clientPid, displayRequest, idleInhibit, icon, capture, handleWindow,
+        popupArea;
 } gCallbacks;
 
 JNIEnv* envForThisThread() {
@@ -146,6 +148,27 @@ public:
     void onPointerLock(WindowId window, bool isLocked) override {
         JNIEnv* env = envForThisThread();
         env->CallStaticVoidMethod(gClass, gCallbacks.lock, jint(window), jboolean(isLocked));
+        clearException(env);
+    }
+
+    // The name as UTF-8 bytes (empty: none) and the pixels of the largest buffer (null: none), size x size.
+    void onWindowIcon(WindowId window, const WindowIcon& icon) override {
+        JNIEnv* env = envForThisThread();
+        jbyteArray name = bytesOf(env, icon.name);
+        jintArray pixels = nullptr;
+        if (!icon.pixels.empty()) {
+            pixels = env->NewIntArray(jsize(icon.pixels.size()));
+            env->SetIntArrayRegion(pixels, 0, jsize(icon.pixels.size()), reinterpret_cast<const jint*>(icon.pixels.data()));
+        }
+        env->CallStaticVoidMethod(gClass, gCallbacks.icon, jint(window), name, pixels, jint(icon.size));
+        clearException(env);
+        env->DeleteLocalRef(name);
+        if (pixels) env->DeleteLocalRef(pixels);
+    }
+
+    void onKeyboardCapture(WindowId window, bool isCaptured) override {
+        JNIEnv* env = envForThisThread();
+        env->CallStaticVoidMethod(gClass, gCallbacks.capture, jint(window), jboolean(isCaptured));
         clearException(env);
     }
 
@@ -256,6 +279,23 @@ public:
         clearException(env);
     }
 
+    void onWindowIdleInhibit(WindowId window, bool isInhibited) override {
+        JNIEnv* env = envForThisThread();
+        env->CallStaticVoidMethod(gClass, gCallbacks.idleInhibit, jint(window), jboolean(isInhibited));
+        clearException(env);
+    }
+
+    // Four ints per rectangle: x, y, width, height.
+    void onPopupArea(WindowId window, DisplayId display, const std::vector<Rect>& rectsPx, bool hasGrab) override {
+        JNIEnv* env = envForThisThread();
+        std::vector<jint> values;
+        for (const Rect& r : rectsPx) values.insert(values.end(), {jint(r.x), jint(r.y), jint(r.w), jint(r.h)});
+        jintArray rects = intsOf(env, values);
+        env->CallStaticVoidMethod(gClass, gCallbacks.popupArea, jint(window), jint(display), rects, jboolean(hasGrab));
+        clearException(env);
+        env->DeleteLocalRef(rects);
+    }
+
     void onThreadExit() override { gVm->DetachCurrentThread(); }
 };
 
@@ -333,6 +373,23 @@ void nativeAttach(JNIEnv* env, jclass, jint window, jobject surfaceControl, jint
     });
 }
 
+// A display's popup overlay (PopupOverlay's SurfaceView): its layer, and its going.
+void nativeAttachOverlay(JNIEnv* env, jclass, jint display, jobject surfaceControl) {
+    ASurfaceControl* root = ASurfaceControl_fromJava(env, surfaceControl);
+    post([display, root](Server&, Presenter& presenter) { presenter.attachOverlay(DisplayId(display), root); });
+}
+
+void nativeDetachOverlay(JNIEnv*, jclass, jint display) {
+    post([=](Server&, Presenter& presenter) { presenter.detachOverlay(DisplayId(display)); });
+}
+
+// Where a window's content is in its display's overlay, and that display's work area relative to it (pixels).
+void nativeSetPopupPlace(JNIEnv*, jclass, jint window, jint display, jint x, jint y, jint workLeft, jint workTop,
+                         jint workRight, jint workBottom) {
+    Rect work{workLeft, workTop, workRight - workLeft, workBottom - workTop};
+    post([=](Server&, Presenter& presenter) { presenter.setWindowPlace(WindowId(window), DisplayId(display), x, y, work); });
+}
+
 void nativeResize(JNIEnv*, jclass, jint window, jint width, jint height) {
     post([=](Server& server, Presenter&) { server.resizeWindow(WindowId(window), width, height); });
 }
@@ -346,6 +403,11 @@ void nativeDetach(JNIEnv*, jclass, jint window) {
 
 void nativeFocus(JNIEnv*, jclass, jint window, jboolean isFocused) {
     post([=](Server& server, Presenter&) { server.setWindowFocus(WindowId(window), isFocused); });
+}
+
+// Android took the keyboard capture of the window back (the user held Esc): the inhibitor goes inactive.
+void nativeKeyboardCaptureEnded(JNIEnv*, jclass, jint window) {
+    post([=](Server& server, Presenter&) { server.shortcutsInhibit().onCaptureEnded(WindowId(window)); });
 }
 
 void nativeStates(JNIEnv*, jclass, jint window, jboolean isMaximized, jboolean isFullscreen, jboolean isSuspended) {
@@ -364,6 +426,17 @@ void nativeAskClientPid(JNIEnv*, jclass, jint window) {
         JNIEnv* env = envForThisThread();
         env->CallStaticVoidMethod(gClass, gCallbacks.clientPid, window, jint(server.clientPidOf(WindowId(window))));
         clearException(env);
+    });
+}
+
+// The window an xdg-foreign handle names (a portal's parent_window "wayland:<handle>"), 0 when none: answered through
+// onHandleWindow with the caller's ticket, the compositor thread owns the handles.
+void nativeAskHandleWindow(JNIEnv* env, jclass, jint ticket, jstring handle) {
+    std::string name = stringOf(env, handle);
+    post([=](Server& server, Presenter&) {
+        JNIEnv* callbackEnv = envForThisThread();
+        callbackEnv->CallStaticVoidMethod(gClass, gCallbacks.handleWindow, ticket, jint(server.windowOfHandle(name)));
+        clearException(callbackEnv);
     });
 }
 
@@ -537,6 +610,11 @@ void nativeSetDensity(JNIEnv*, jclass, jfloat density) {
     post([=](Server& server, Presenter&) { server.setDensity(density); });
 }
 
+// Android's keyboard repeat changed: every bound wl_keyboard hears it now, not only the ones made later.
+void nativeSetKeyRepeat(JNIEnv*, jclass, jint rate, jint delayMs) {
+    post([=](Server& server, Presenter&) { server.setKeyRepeat(rate, delayMs); });
+}
+
 // What Android did with a tray icon (NativeCompositor.TrayAction): the codes index this table.
 using TrayActionHandler = void (*)(Tray& tray, TrayItemId item, int32_t argument);
 const TrayActionHandler kTrayActions[] = {
@@ -557,7 +635,7 @@ void nativeTrayAction(JNIEnv*, jclass, jint item, jint action, jint argument) {
 
 // Android's primary clip changed: kind is a ClipKind (NativeCompositor.ClipKind).
 void nativeSetClip(JNIEnv* env, jclass, jint kind, jbyteArray data) {
-    if (kind < 0 || kind > int(ClipKind::Files)) return;
+    if (kind < 0 || kind > int(ClipKind::ImageGif)) return;
     jsize length = env->GetArrayLength(data);
     std::vector<uint8_t> bytes(static_cast<size_t>(length));
     env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
@@ -692,11 +770,16 @@ const JNINativeMethod kMethods[] = {
     {"nativeAttach", "(ILandroid/view/SurfaceControl;II)V", reinterpret_cast<void*>(nativeAttach)},
     {"nativeResize", "(III)V", reinterpret_cast<void*>(nativeResize)},
     {"nativeDetach", "(I)V", reinterpret_cast<void*>(nativeDetach)},
+    {"nativeAttachOverlay", "(ILandroid/view/SurfaceControl;)V", reinterpret_cast<void*>(nativeAttachOverlay)},
+    {"nativeDetachOverlay", "(I)V", reinterpret_cast<void*>(nativeDetachOverlay)},
+    {"nativeSetPopupPlace", "(IIIIIIII)V", reinterpret_cast<void*>(nativeSetPopupPlace)},
     {"nativeFocus", "(IZ)V", reinterpret_cast<void*>(nativeFocus)},
+    {"nativeKeyboardCaptureEnded", "(I)V", reinterpret_cast<void*>(nativeKeyboardCaptureEnded)},
     {"nativeStates", "(IZZZ)V", reinterpret_cast<void*>(nativeStates)},
     {"nativeClose", "(I)V", reinterpret_cast<void*>(nativeClose)},
     {"nativeForceClose", "(I)V", reinterpret_cast<void*>(nativeForceClose)},
     {"nativeAskClientPid", "(I)V", reinterpret_cast<void*>(nativeAskClientPid)},
+    {"nativeAskHandleWindow", "(ILjava/lang/String;)V", reinterpret_cast<void*>(nativeAskHandleWindow)},
     {"nativeMotion", "(IFFJ)V", reinterpret_cast<void*>(nativeMotion)},
     {"nativeButton", "(IIZJ)V", reinterpret_cast<void*>(nativeButton)},
     {"nativeAxis", "(IIFIIJ)V", reinterpret_cast<void*>(nativeAxis)},
@@ -706,6 +789,7 @@ const JNINativeMethod kMethods[] = {
     {"nativeKey", "(IIZJ)V", reinterpret_cast<void*>(nativeKey)},
     {"nativeSetKeymap", "([I)V", reinterpret_cast<void*>(nativeSetKeymap)},
     {"nativeSetDensity", "(F)V", reinterpret_cast<void*>(nativeSetDensity)},
+    {"nativeSetKeyRepeat", "(II)V", reinterpret_cast<void*>(nativeSetKeyRepeat)},
     {"nativeSetDisplay", "(IIIFIIIII)V", reinterpret_cast<void*>(nativeSetDisplay)},
     {"nativeRemoveDisplay", "(I)V", reinterpret_cast<void*>(nativeRemoveDisplay)},
     {"nativeSetWindowDisplay", "(II)V", reinterpret_cast<void*>(nativeSetWindowDisplay)},
@@ -748,11 +832,14 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gCallbacks.changed = env->GetStaticMethodID(gClass, "onWindowChanged", "(I[B[B)V");
     gCallbacks.unmapped = env->GetStaticMethodID(gClass, "onWindowUnmapped", "(I)V");
     gCallbacks.clientPid = env->GetStaticMethodID(gClass, "onWindowClientPid", "(II)V");
+    gCallbacks.handleWindow = env->GetStaticMethodID(gClass, "onHandleWindow", "(II)V");
     gCallbacks.request = env->GetStaticMethodID(gClass, "onWindowRequest", "(II)V");
     gCallbacks.displayRequest = env->GetStaticMethodID(gClass, "onWindowDisplayRequest", "(II)V");
     gCallbacks.drag = env->GetStaticMethodID(gClass, "onWindowDrag", "(II)V");
     gCallbacks.sized = env->GetStaticMethodID(gClass, "onWindowSized", "(IIIII)V");
     gCallbacks.cursor = env->GetStaticMethodID(gClass, "onCursor", "(I[IIIIIIII)V");
+    gCallbacks.icon = env->GetStaticMethodID(gClass, "onWindowIcon", "(I[B[II)V");
+    gCallbacks.capture = env->GetStaticMethodID(gClass, "onKeyboardCapture", "(IZ)V");
     gCallbacks.lock = env->GetStaticMethodID(gClass, "onPointerLock", "(IZ)V");
     gCallbacks.trayItem = env->GetStaticMethodID(gClass, "onTrayItem", "(I[B[BIZIII[B[I[I[I[B)V");
     gCallbacks.trayRemoved = env->GetStaticMethodID(gClass, "onTrayItemRemoved", "(I)V");
@@ -761,6 +848,8 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gCallbacks.dragStart = env->GetStaticMethodID(gClass, "onDragStart", "(I[B[B[B[IIIIIIIF)V");
     gCallbacks.keyMonitor = env->GetStaticMethodID(gClass, "onKeyMonitor", "([BZIIII)V");
     gCallbacks.inputPanel = env->GetStaticMethodID(gClass, "onInputPanel", "(IZ)V");
+    gCallbacks.idleInhibit = env->GetStaticMethodID(gClass, "onWindowIdleInhibit", "(IZ)V");
+    gCallbacks.popupArea = env->GetStaticMethodID(gClass, "onPopupArea", "(II[IZ)V");
     if (env->RegisterNatives(gClass, kMethods, jint(sizeof kMethods / sizeof kMethods[0])) != 0) return JNI_ERR;
     if (!registerScreenCast(env)) ALOGW("screen cast: ScreenCastNative not registered");
     return JNI_VERSION_1_6;

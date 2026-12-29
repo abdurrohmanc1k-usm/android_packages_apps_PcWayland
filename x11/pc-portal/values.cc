@@ -109,6 +109,27 @@ std::string fileUriOf(const std::string& path) {
     return out;
 }
 
+std::string pathOfFileUri(const std::string& uri) {
+    static const std::string kScheme = "file://";
+    if (uri.compare(0, kScheme.size(), kScheme) != 0) return "";
+    std::string rest = uri.substr(kScheme.size());
+    if (rest.compare(0, 10, "localhost/") == 0) rest = rest.substr(9);
+    if (rest.empty() || rest[0] != '/') return "";
+    std::string path;
+    for (size_t i = 0; i < rest.size(); i++) {
+        if (rest[i] != '%') {
+            path += rest[i];
+            continue;
+        }
+        if (i + 2 >= rest.size()) return "";
+        std::string hex = rest.substr(i + 1, 2);
+        if (hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return "";
+        path += char(std::strtoul(hex.c_str(), nullptr, 16));
+        i += 2;
+    }
+    return path;
+}
+
 bool isNamespaceWanted(const std::vector<std::string>& wanted, const std::string& space) {
     if (wanted.empty()) return true;
     return std::any_of(wanted.begin(), wanted.end(), [&space](const std::string& w) {

@@ -26,6 +26,10 @@ std::string writeStringList(const std::vector<std::string>& values);
 // file:// URI of an absolute path, every byte but unreserved ones and '/' escaped.
 std::string fileUriOf(const std::string& path);
 
+// The absolute path of a file:// URI with its %XX escapes undone; empty for another scheme, a host other than
+// localhost, or a broken escape.
+std::string pathOfFileUri(const std::string& uri);
+
 // The Settings portal's namespace filter: none or "" takes all, "a.b.*" takes a prefix, else exact names.
 bool isNamespaceWanted(const std::vector<std::string>& wanted, const std::string& space);
 

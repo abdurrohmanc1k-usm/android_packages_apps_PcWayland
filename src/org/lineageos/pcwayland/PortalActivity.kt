@@ -32,7 +32,7 @@ import kotlin.reflect.KClass
 /**
  * What a Linux app asked through the portal and the person answers in Android ([LinuxPortal]): the document
  * picker (open files or a folder, save a file), a permission question, sharing the screen, global shortcuts, typing
- * into Linux windows, who the person is, the location permission, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
+ * into Linux windows, a wallpaper, who the person is, the location permission, an app to open a file or link with, a pixel of the screen's picture (the eyedropper), or Android's print dialog for a PDF. No window of its own; it ends once answered.
  */
 class PortalActivity : Activity() {
     private val portal get() = (application as WaylandApp).portal
@@ -49,6 +49,7 @@ class PortalActivity : Activity() {
         PortalRequest.ShortcutsBind::class to ::askForShortcuts,
         PortalRequest.RemoteStart::class to ::askToType,
         PortalRequest.LocationStart::class to { requestPermissions(LinuxLocation.PERMISSIONS, REQUEST_LOCATION) },
+        PortalRequest.Wallpaper::class to ::askToSetWallpaper,
         PortalRequest.Account::class to ::askForAccount,
         PortalRequest.ChooseApp::class to { chooseApp(it.request as PortalRequest.ChooseApp) },
         PortalRequest.PickColor::class to ::pickColor,
@@ -142,6 +143,25 @@ class PortalActivity : Activity() {
                 portal.onPicked(token, request.choices[which].id)
             }
             .setNegativeButton(R.string.portal_access_cancel) { _, _ -> }
+            .setOnDismissListener { finish() }
+            .showOnTop()
+    }
+
+    // The picture itself, small, and a question: nothing changes before the person agrees.
+    private fun askToSetWallpaper(waiting: LinuxPortal.Waiting) {
+        val file = waiting.picture ?: return finish()
+        val request = waiting.request as PortalRequest.Wallpaper
+        val preview = ImageView(this).apply {
+            setImageBitmap(WallpaperPictures.decode(file, resources.displayMetrics, PREVIEW_PIXELS))
+            adjustViewBounds = true
+        }
+        val message = WALLPAPER_MESSAGES[request.setOn] ?: R.string.wallpaper_message
+        AlertDialog.Builder(this)
+            .setTitle(R.string.wallpaper_title)
+            .setMessage(message)
+            .setView(preview)
+            .setPositiveButton(R.string.wallpaper_set) { _, _ -> answer(true) }
+            .setNegativeButton(R.string.portal_access_cancel) { _, _ -> answer(false) }
             .setOnDismissListener { finish() }
             .showOnTop()
     }
@@ -294,6 +314,11 @@ class PortalActivity : Activity() {
         private const val EXTRA_TOKEN = "org.lineageos.pcwayland.extra.PORTAL_TOKEN"
         private const val REQUEST_DOCUMENTS = 1
         private const val REQUEST_LOCATION = 2
+        private const val PREVIEW_PIXELS = 720
+        private val WALLPAPER_MESSAGES = mapOf(
+            "background" to R.string.wallpaper_message_home,
+            "lockscreen" to R.string.wallpaper_message_lock,
+        )
         private const val ANY_TYPE = "*/*"
         private const val BINARY_TYPE = "application/octet-stream"
 

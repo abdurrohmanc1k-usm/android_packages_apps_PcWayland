@@ -1,6 +1,8 @@
 package org.lineageos.pcwayland
 
 import android.app.UiModeManager
+import android.app.WallpaperManager
+import android.graphics.BitmapFactory
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -45,7 +47,7 @@ import kotlin.reflect.KClass
 class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     /**
      * A request the person answers in [PortalActivity]; [printFile] is the PDF of a print request, [shortcutPlan] what a
-     * bind request asks for, [screen] the picture of the display a color is picked from.
+     * bind request asks for, [screen] the picture of the display a color is picked from, [picture] the file a wallpaper is set from.
      */
     class Waiting(
         val peer: BridgePeer,
@@ -53,6 +55,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         val printFile: File? = null,
         val shortcutPlan: LinuxShortcuts.Plan? = null,
         val screen: Bitmap? = null,
+        val picture: File? = null,
     )
 
     override val service = Portal.SERVICE
@@ -91,6 +94,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.Screenshot::class to { peer, request, _ ->
             worker.execute { saveScreenshot(peer, request as PortalRequest.Screenshot) }
         },
+        PortalRequest.Wallpaper::class to { peer, request, fds -> receiveWallpaper(peer, request, fds) },
         PortalRequest.LocationStart::class to { peer, request, _ -> startLocation(peer, request as PortalRequest.LocationStart) },
         PortalRequest.LocationStop::class to { peer, request, _ -> location.stop(peer, request.id) },
         PortalRequest.Account::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
@@ -132,6 +136,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         },
         PortalRequest.RemoteStart::class to ::startRemote,
         PortalRequest.Account::class to { entry -> worker.execute { answerAccount(entry) } },
+        PortalRequest.Wallpaper::class to { entry -> worker.execute { setWallpaper(entry) } },
         PortalRequest.LocationStart::class to { entry -> runLocation(entry.peer, entry.request as PortalRequest.LocationStart) },
     )
 
@@ -217,6 +222,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         val entry = waiting.remove(token) ?: return
         entry.printFile?.delete()
         entry.screen?.recycle()
+        if (entry.request !is PortalRequest.Wallpaper || !isDone) entry.picture?.delete()
         grants[entry.request::class]?.takeIf { isDone }?.let { return it(entry) }
         refusals[entry.request::class]?.takeIf { !isDone }?.let { return it(entry) }
         answer(entry, responseOf(isDone, Portal.RESPONSE_CANCELLED))
@@ -397,6 +403,34 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         peer.send(PortalReplies.response(request.id, responseOf(isSaved, Portal.RESPONSE_FAILED), paths))
     }
 
+    // The picture is copied now (the line's fd is closed once this returns) and checked as an image before the person
+    // is asked.
+    private fun receiveWallpaper(peer: BridgePeer, request: PortalRequest, fds: List<FileDescriptor>) {
+        val file = File(File(app.cacheDir, WALLPAPER_FOLDER).apply { mkdirs() }, "${System.nanoTime()}")
+        val isCopied = fds.firstOrNull()?.let { copyFile(it, file, Portal.MAX_ATTACHMENT_BYTES) } ?: false
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(file.path, it) }
+        if (!isCopied || size.outWidth <= 0) {
+            file.delete()
+            toast(R.string.portal_wallpaper_failed)
+            return peer.send(PortalReplies.response(request.id, Portal.RESPONSE_FAILED))
+        }
+        waitFor(Waiting(peer, request, picture = file))
+    }
+
+    // The person said yes: the picture, as large as the display needs, becomes the wallpaper for what was asked.
+    private fun setWallpaper(entry: Waiting) {
+        val request = entry.request as PortalRequest.Wallpaper
+        val file = entry.picture
+        val bitmap = file?.let { WallpaperPictures.decode(it, app.resources.displayMetrics) }
+        val flags = WALLPAPER_FLAGS.getOrDefault(request.setOn, WALLPAPER_BOTH)
+        val isSet = bitmap != null && runCatching {
+            app.getSystemService(WallpaperManager::class.java).setBitmap(bitmap, null, true, flags)
+        }.onFailure { Log.w(TAG, "portal: wallpaper: ${it.message}") }.isSuccess
+        file?.delete()
+        if (!isSet) toast(R.string.portal_wallpaper_failed)
+        answer(entry, responseOf(isSet, Portal.RESPONSE_FAILED))
+    }
+
     // Without Android's permission the person is asked first (PortalActivity); with location off, a toast says where.
     private fun startLocation(peer: BridgePeer, request: PortalRequest.LocationStart) {
         if (!location.hasPermission()) return waitFor(Waiting(peer, request))
@@ -477,6 +511,13 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         const val PRINT_FOLDER = "print"
         const val PNG_TYPE = "image/png"
         const val AVATAR_NAME = "avatar.png"
+        const val WALLPAPER_FOLDER = "wallpaper"
+        const val WALLPAPER_BOTH = WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+        val WALLPAPER_FLAGS = mapOf(
+            "background" to WallpaperManager.FLAG_SYSTEM,
+            "lockscreen" to WallpaperManager.FLAG_LOCK,
+            "both" to WALLPAPER_BOTH,
+        )
         val AVATAR_FOLDER = listOf(".cache", "pc-wayland", "account")
         const val BINARY_TYPE = "application/octet-stream"
         const val PNG_QUALITY = 100

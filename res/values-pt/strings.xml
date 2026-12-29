@@ -76,4 +76,10 @@
     <string name="account_message">O app quer saber quem você é.</string>
     <string name="account_share">Compartilhar</string>
     <string name="portal_location_off">A localização está desativada. Ative nas Configurações.</string>
+    <string name="wallpaper_title">Definir como plano de fundo?</string>
+    <string name="wallpaper_message">Um app Linux oferece esta imagem para a tela inicial e a tela de bloqueio.</string>
+    <string name="wallpaper_message_home">Um app Linux oferece esta imagem para a tela inicial.</string>
+    <string name="wallpaper_message_lock">Um app Linux oferece esta imagem para a tela de bloqueio.</string>
+    <string name="wallpaper_set">Definir</string>
+    <string name="portal_wallpaper_failed">Não foi possível definir o plano de fundo.</string>
 </resources>

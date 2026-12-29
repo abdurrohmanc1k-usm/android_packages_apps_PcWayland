@@ -134,6 +134,9 @@ sealed interface PortalRequest {
 
     data class LocationStop(override val id: Long) : PortalRequest
 
+    /** The picture in the line's fd as the Android wallpaper, once the person agrees: [setOn] is "background", "lockscreen" or "both". */
+    data class Wallpaper(override val id: Long, val setOn: String) : PortalRequest
+
     /** The PDF in the line's fd, for Android's print framework. */
     data class Print(override val id: Long, val title: String) : PortalRequest
 
@@ -221,6 +224,7 @@ sealed interface PortalRequest {
                 LocationStart(id, appIdOf(m), (m.long("accuracy") ?: 0L).toInt(), m.long("distance") ?: 0L, m.long("time") ?: 0L)
             },
             "location_stop" to { _, id -> LocationStop(id) },
+            "wallpaper" to { m, id -> Wallpaper(id, textOf(m, "set_on")) },
             "pick_color" to { _, id -> PickColor(id) },
             "print" to { m, id -> Print(id, titleOf(m)) },
             "inhibit" to { m, id -> Inhibit(id, m.flag("idle"), m.flag("suspend")).takeIf { it.isIdle || it.isSuspend } },

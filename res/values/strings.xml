@@ -76,4 +76,10 @@
     <string name="account_message">It asked who you are.</string>
     <string name="account_share">Share</string>
     <string name="portal_location_off">Location is off. Turn it on in Settings.</string>
+    <string name="wallpaper_title">Set as wallpaper?</string>
+    <string name="wallpaper_message">A Linux app offers this picture for the home screen and the lock screen.</string>
+    <string name="wallpaper_message_home">A Linux app offers this picture for the home screen.</string>
+    <string name="wallpaper_message_lock">A Linux app offers this picture for the lock screen.</string>
+    <string name="wallpaper_set">Set</string>
+    <string name="portal_wallpaper_failed">Could not set the wallpaper.</string>
 </resources>

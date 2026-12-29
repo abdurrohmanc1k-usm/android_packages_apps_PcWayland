@@ -771,6 +771,10 @@ missing file, 3 when the FIFO is missing, 4 when refused or nobody reads it for 
   - The questions (Access, ScreenCast, GlobalShortcuts, RemoteDesktop) are application overlays over the desktop: `PortalActivity` itself is a
     transparent task outside the desk, and a Linux window opened at the same time (OBS's source properties) would
     cover it.
+  - **Wallpaper**: `SetWallpaperURI` takes a `file://` picture (pc-portal opens it and sends it over the bridge, so a
+    document portal path works too; up to 64 MiB). Android shows it in a dialog and asks (the app's `show-preview` is
+    ignored: it always asks); on yes, `WallpaperManager.setBitmap` sets the Android wallpaper for the home screen, the
+    lock screen or both (`set-on`), the picture decoded no larger than twice the display.
   - **Location**: xdg-desktop-portal has no backend interface for it: it asks GeoClue2 on the container's system bus,
     and no GeoClue runs in a container, so pc-portal owns `org.freedesktop.GeoClue2` there (`system-bus.conf` lets it)
     with the calls that portal makes: `Manager.GetClient`, the client's `DesktopId`, `RequestedAccuracyLevel`,
@@ -935,7 +939,7 @@ Clean places to add them:
   Linux app takes reach Android only through the portal's `OpenURI` or `xdg-open`.
 - Portals: no window is told apart (`parent_window` is ignored): a screenshot is always the whole display, and
   the picker and dialogs open as Android windows of their own. No
-  `Wallpaper` or `DynamicLauncher`.
+  `DynamicLauncher`, `Usb` or `InputCapture`.
 - ScreenCast: the whole default display only (no single window, no other display), no pointer (neither in the
   picture nor as metadata), no Android sound, and nothing is remembered: every start asks again (`persist_mode` and
   `restore_data` are ignored). Secure windows come out black. DmaBuf needs the consumer to import LINEAR buffers;

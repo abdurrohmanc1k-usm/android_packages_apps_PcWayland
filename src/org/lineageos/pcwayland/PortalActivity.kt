@@ -177,12 +177,20 @@ class PortalActivity : Activity() {
             .showOnTop()
     }
 
+    // Which display, when the app did not name one and there is a choice, and whether to remember the answer, when
+    // the app asked to be able to.
     private fun askToShare(waiting: LinuxPortal.Waiting) {
         val request = waiting.request as PortalRequest.ScreenCastStart
+        val displays = CastDisplays.list(this).takeIf { request.display == null }.orEmpty()
+        val choices = CastChoices(this, displays, request.persistMode > 0 && request.appId.isNotEmpty())
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.screencast_title, request.appId.ifEmpty { waiting.peer.container }))
             .setMessage(R.string.screencast_message)
-            .setPositiveButton(R.string.screencast_share) { _, _ -> answer(true) }
+            .apply { choices.view?.let { setView(it) } }
+            .setPositiveButton(R.string.screencast_share) { _, _ ->
+                portal.onCastChosen(token, request.display ?: choices.displayId, choices.isRemembered)
+                answer(true)
+            }
             .setNegativeButton(R.string.portal_access_deny) { _, _ -> answer(false) }
             .setOnDismissListener { finish() }
             .showOnTop()

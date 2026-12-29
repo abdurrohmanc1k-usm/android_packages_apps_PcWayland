@@ -22,6 +22,7 @@ import android.widget.Toast
 import android.window.ScreenCaptureInternal
 import org.lineageos.pcwayland.core.AndroidSettings
 import org.lineageos.pcwayland.core.BridgeMessage
+import org.lineageos.pcwayland.core.CastGrant
 import org.lineageos.pcwayland.core.Portal
 import org.lineageos.pcwayland.core.PortalAppearance
 import org.lineageos.pcwayland.core.PortalFiles
@@ -58,7 +59,18 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         val shortcutPlan: LinuxShortcuts.Plan? = null,
         val screen: Bitmap? = null,
         val picture: File? = null,
-    )
+    ) {
+        /** A screen share: the display the person picked and whether they asked to remember it (PortalActivity). */
+        @Volatile
+        var castDisplay: Int = Portal.CAST_DISPLAY
+
+        @Volatile
+        var isRemembered = false
+
+        /** The remembered share that let this one skip the question. */
+        @Volatile
+        var grant: CastGrant? = null
+    }
 
     override val service = Portal.SERVICE
 
@@ -71,6 +83,9 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     private val waiting = ConcurrentHashMap<String, Waiting>()
     private val wakeLocks = ConcurrentHashMap<Pair<BridgePeer, Long>, PowerManager.WakeLock>()
     private val casts = ConcurrentHashMap<Pair<BridgePeer, Long>, ScreenCastSession>()
+
+    /** The screen shares apps may repeat without asking (ScreenCastGrantsActivity revokes them). */
+    val castGrants = ScreenCastGrants(app)
 
     @Volatile
     private var appearance: PortalAppearance? = null
@@ -105,7 +120,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         PortalRequest.PickColor::class to { peer, request, _ -> worker.execute { pickColor(peer, request) } },
         PortalRequest.Inhibit::class to { peer, request, _ -> inhibit(peer, request as PortalRequest.Inhibit) },
         PortalRequest.Uninhibit::class to { peer, request, _ -> wakeLocks.remove(peer to request.id)?.release() },
-        PortalRequest.ScreenCastStart::class to { peer, request, _ -> waitFor(Waiting(peer, request)) },
+        PortalRequest.ScreenCastStart::class to { peer, request, _ -> askOrRestoreCast(peer, request as PortalRequest.ScreenCastStart) },
         PortalRequest.ScreenCastStop::class to { peer, request, _ -> stopCast(peer, request.id) },
         PortalRequest.ShortcutsBind::class to { peer, request, _ -> bindShortcuts(peer, request as PortalRequest.ShortcutsBind) },
         PortalRequest.ShortcutsList::class to { peer, request, _ ->
@@ -177,6 +192,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         peers.remove(peer)
         wakeLocks.keys.filter { it.first == peer }.forEach { wakeLocks.remove(it)?.release() }
         casts.keys.filter { it.first == peer }.forEach { casts.remove(it)?.stop() }
+        if (peers.none { it.container == peer.container }) castGrants.onSessionEnded(peer.container)
         waiting.entries.removeIf { it.value.peer == peer }
         shortcuts.onDisconnected(peer)
         remote.onDisconnected(peer)
@@ -240,13 +256,34 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         waiting.entries.removeIf { it.value.peer == peer && it.value.request.id == id }
     }
 
+    // An app that brings the token of a share the person remembered, for a display that is still there, starts at once;
+    // any other asks (the question lists the displays and may offer to remember).
+    private fun askOrRestoreCast(peer: BridgePeer, request: PortalRequest.ScreenCastStart) {
+        val entry = Waiting(peer, request)
+        request.display?.let { entry.castDisplay = it }
+        val grant = castGrants.find(peer.container, request.appId, request.restoreToken)
+        val display = grant?.let { CastDisplays.find(app, it.displayKey) }
+        if (grant == null || display == null) return waitFor(entry)
+        entry.castDisplay = display.id
+        entry.grant = grant
+        worker.execute { startCast(entry) }
+    }
+
+    /** PortalActivity: the display the person picked for the share [token] asks about, and whether to remember it. */
+    fun onCastChosen(token: String, displayId: Int, isRemembered: Boolean) {
+        val entry = waiting[token] ?: return
+        entry.castDisplay = displayId
+        entry.isRemembered = isRemembered
+    }
+
     // The mirror and its socket; the socket goes to pc-portal with the answer, for its pc-screencast. A peer that
     // went away while the person answered gets nothing: the cast stops at once.
     private fun startCast(entry: Waiting) {
         val key = entry.peer to entry.request.id
         val request = entry.request as PortalRequest.ScreenCastStart
         if (casts.keys.count { it.first == entry.peer } >= Portal.MAX_CASTS) return answer(entry, Portal.RESPONSE_FAILED)
-        val session = ScreenCastSession(app, entry.peer.container, request.appId.ifEmpty { entry.peer.container }) { casts.remove(key, it) }
+        val label = request.appId.ifEmpty { entry.peer.container }
+        val session = ScreenCastSession(app, entry.peer.container, label, entry.castDisplay, request.cursor) { casts.remove(key, it) }
         val started = session.start()
         if (started == null) {
             toast(R.string.screencast_failed)
@@ -254,7 +291,19 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         }
         casts[key] = session
         if (entry.peer !in peers) session.stop()
-        entry.peer.send(PortalReplies.castStarted(request.id, started.width, started.height), listOf(started.socket))
+        val grant = entry.grant ?: rememberCast(entry, request)
+        val persistMode = grant?.let { if (it.isPersistent) Portal.PERSIST_UNTIL_REVOKED else Portal.PERSIST_WHILE_RUNNING } ?: 0
+        entry.peer.send(
+            PortalReplies.castStarted(request.id, started.width, started.height, started.cursor, grant?.token.orEmpty(), persistMode),
+            listOf(started.socket),
+        )
+    }
+
+    // The person asked to remember this share and the app asked to be able to: a token for it to bring next time.
+    private fun rememberCast(entry: Waiting, request: PortalRequest.ScreenCastStart): CastGrant? {
+        if (!entry.isRemembered || request.persistMode <= 0) return null
+        val display = CastDisplays.byId(app, entry.castDisplay) ?: return null
+        return castGrants.remember(entry.peer.container, request.appId, display.key, request.persistMode)
     }
 
     // Shortcuts bound already need no question; new ones do, when Android has their keys free.

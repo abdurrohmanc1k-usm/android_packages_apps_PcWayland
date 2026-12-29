@@ -585,6 +585,41 @@ the folder and the pipes are next to the label, in PcTerminal's `containerd/sepo
   `RECORD_AUDIO`; Android shows its microphone indicator) and writes 10 ms chunks; when the FIFO stays full for
   300 ms the app stopped capturing, and the recording stops and what is left in the FIFO is dropped
   (`core/AudioOut.kt`, `MicInFormat`). At most about 42 ms of sound wait in the pipe.
+- **Every Android device in Linux.** Besides its "Android" sink and "Android microphone" source, which keep
+  following the system's output and microphone (no preferred device, so a Linux app that picks nothing follows
+  PcSound and quick settings), each container sees every Android output and input as a sink or source of its own:
+  the speakers, headphones, each HDMI or DisplayPort monitor (by its name), USB DACs, microphones and webcams,
+  Bluetooth headsets. `LinuxAudio` (the bridge's `audio` service, BRIDGE.md) watches `AudioManager.getDevices`
+  with an `AudioDeviceCallback`; for each device and each connected container it makes a FIFO,
+  `<container>.out.<id>` or `<container>.in.<id>`, and tells the container's `pc-audio` (x11/pc-audio, started by
+  pc-portal) its name, format and pipe. pc-audio loads a `libpipewire-module-pipe-tunnel` for it in its own process,
+  named `android-out-<id>` or `android-in-<id>` and described as the device ("DELL U2720Q (Display)",
+  "Speakers"), with a lower priority than "Android" so the default does not change. Each pipe plays on its own
+  `AudioTrack` with `setPreferredDevice` (or records on its own `AudioRecord` with `setPreferredDevice`), only while
+  the Linux side writes or reads, with the same idle policy as the default pipes. Formats follow the device
+  (`AudioDeviceInfo.getSampleRates`/`getChannelCounts`, `core/AudioDevices.kt`): 48 kHz when it has it, and 7.1 or
+  5.1 on a monitor that takes them (channels in Android's order, FL FR FC LFE RL RR SL SR); microphones are mono
+  unless they cannot be. A Bluetooth microphone records with `VOICE_COMMUNICATION` and holds the call link
+  (`setCommunicationDevice`) while its source records. Devices come and go with Android's: a sink or source
+  appears when a device is plugged in and goes when it is unplugged. The pipes of a container go when its
+  `pc-audio` disconnects; stale ones of an earlier process are removed at the next hello.
+- **Linux apps in Android's app volume** (`Settings.Secure pc_linux_audio_per_app`, 0 by default; turn it on with
+  `settings put secure pc_linux_audio_per_app 1`). pc-audio reads each playback stream's `application.name` and
+  `application.process.binary`; a stream that follows the default "Android" sink (the app and the person picked no
+  device for it, and "Android" is the default) is moved to a pipe sink of its app's own (`android-app-<n>`,
+  "<app> (Android)", through the `default` metadata's `target.object`). Android plays each app's pipe on its own
+  `AudioTrack`, so PcSound can give each Linux app its own volume and output: `LinuxAudioProvider`
+  (`content://org.lineageos.pcwayland.audio`, `call` only, system uid) lists the players (name, container, binary,
+  `AudioPlaybackConfiguration` interface id) and takes `set_volume` (0 to 100, Android's per-app curve, applied
+  with `AudioTrack.setVolume`) and `set_output` ("type,address", applied with `setPreferredDevice`), kept by
+  container and app. A stream the person moves to another sink in Linux stays there; an app's player stays 30 s
+  after its last stream, since browsers and games open a stream per sound.
+- **Microphone permission per container.** pc-containerd keeps each container's choice (`container_options`,
+  `microphone`: `allow` by default, `ask` or `deny`; PcTerminal's PROTOCOL.md). `MicIn` reads it when a Linux app
+  starts to capture (`MicAccess`): allow records; deny feeds silence, so the source stays silent and Android's
+  microphone indicator stays off; ask feeds silence and asks once, "<container> wants to use the microphone"
+  (Allow, Deny), and the answer is saved as the container's choice. Every source of the container follows it, the
+  default one and each device's.
 
 ### Android's settings
 
@@ -825,9 +860,9 @@ The XML files are in `protocol/` (wayland-protocols 1.50 and wlroots 0.18.2 for 
 | `native/core` | Plain C++: regions, xdg configure/ack rules, popup positioning, scale math, keymap text, text-input state, formats and modifiers, minigbm handle, dmabuf checks, shm copy damage, cursor pixels, socket, task queue |
 | `native/wl` | The Wayland server: surfaces and subsurfaces, xdg-shell, decorations, seat (pointer, keyboard, touch), pointer gestures, tablets, text input, Wayland input methods and virtual keyboards, outputs and friends, linux-dmabuf; `Scene` is what it asks of Android |
 | `native/android` | The `Scene` on Android (`Presenter`), buffer import, EGL formats, the compositor thread, JNI, the screen cast's socket (`screencast.cc`) |
-| `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
-| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastStopReceiver`, `IconBitmaps` |
-| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
+| `core/` | Plain Kotlin: pc-containerd client and JSON, Exec lines and templates, shortcut plan, catalog file, packages of Linux apps, open with, app watch, key layouts, pointer and stylus mapping, input method fields, launch bounds, window drags, SVG icons, audio and microphone formats and idle policy, audio devices' formats and the bridge's audio messages, the microphone choice, Android's settings for the containers, the bridge's messages and peers, Linux notifications, the portal's requests and answers |
+| `src/` | Android: `NativeCompositor`, `WindowHub`, `WindowActivity`, `SelfDecoratedWindowActivity`, `TaskBounds`, `TaskDrag`, `WaylandView`, `TouchpadGestures`, `WaylandIme`, `InputDevices`, `KeyboardLayouts`, `ShortcutSync`, `AppCatalog`, `LaunchActivity`, `AppsActivity`, `OpenWithActivity`, `FileBridge`, `LinuxAppsProvider`, `LinuxAppInfoActivity`, `UninstallActivity`, `Uninstaller`, `CompositorService`, `AudioHub`, `AudioOut`, `AudioPlayer`, `MicIn`, `LinuxAudio`, `LinuxAudioProvider`, `MicAccess`, `MicQuestionActivity`, `SettingsSync`, `TrayHub`, `TrayService`, `ClipboardSync`, `ClipProvider`, `LinuxBridgeService`, `BridgeConnection`, `BridgeHandler`, `PeerContainers`, `LinuxNotifications`, `NotificationActionReceiver`, `LinuxPortal`, `PortalActivity`, `ScreenCastSession`, `ScreenCastStopReceiver`, `IconBitmaps` |
+| `x11/` | The X11 bundle every container gets (`build_bundle.sh`) with `pc-tray` and `pc-tray-x11`, the tray of the container's session, `pc-notifications`, its notification server, `pc-portal` with its data (`x11/portal`), the xdg-desktop-portal backend, `pc-audio`, Android's sound devices as its PipeWire sinks and sources (loads the bundle's pipe tunnel module), and `pc-screencast`, its screen casts' PipeWire producer (with the bundle's libpipewire, client modules, SPA plugins and `client.conf`, behind a launcher that sets `PIPEWIRE_MODULE_DIR`, `SPA_PLUGIN_DIR` and `PIPEWIRE_CONFIG_DIR`) |
 
 ## Tests
 
@@ -867,7 +902,8 @@ to `pc_containerd`'s socket; SurfaceFlinger (and the HWC and allocator) using th
 fds (`fd use` on `system_app`, the client's `dmabuf_heap_device`/GPU buffer types and `appdomain_tmpfs`);
 `system_app` reading `/dev/dri/renderD*` attributes (for the main device number); `system_app` creating,
 reading and writing the `open` FIFO and the FIFOs of `audio/` there and the container processes writing and reading them;
-`system_app` recording audio;
+`system_app` recording audio and creating the device and app FIFOs (`<container>.out.<id>`, `.in.<id>`,
+`.app.<n>`) in `audio/`, which the container processes open;
 `system_app` creating the `bridge` socket there, the container processes connecting to it (`unix_stream_socket
 connectto`), `fd use` of their memfds, and `system_app` reading the cgroups' `cgroup.procs`; the clipboard's pipes
 (fds passed over the socket: `fd use` and `fifo_file` read and write between `system_app` and the containers'
@@ -883,7 +919,8 @@ Clean places to add them:
 - **Older text input**: `zwp_text_input_v1` (Chromium and Electron without `--wayland-text-input-version=3`)
   and the old `zwp_input_method_v1`; preedit hints and the language event of text-input v3 2; the cursor rectangle
   is applied at the text input's commit, not at the next `wl_surface.commit`.
-- **Per-app volume**: each container is one Android stream; its apps mix in its PipeWire.
+- **Per-app volume in PcSound**: the players are listed by `LinuxAudioProvider`; PcSound has to show them as rows of
+  their own (see "Audio").
 - Touch shape and orientation (`wl_touch` 6), pinch rotation, tablet pads, `zwp_confined_pointer_v1` activation,
   `linux-drm-syncobj-v1` (explicit sync), YUV formats other than NV12 and P010 (YUYV, YV12),
   `wp_color_representation_v1` (the client's own YUV coefficients and range), `wl_surface` buffer transforms
@@ -937,9 +974,15 @@ Clean places to add them:
 - The work area sent to the clients (`configure_bounds`) is read when a display is added or changes; a taskbar
   that appears or goes later is not followed until the next display change.
 - Only one output (the default display); a window that moves to another display keeps its scale.
-- Audio: the stream formats are fixed (playback S16LE, 48 kHz, stereo; microphone S16LE, 48 kHz, mono). The
-  microphone starts up to 100 ms after an app begins to capture (its first samples are silence) and keeps
-  recording about 300 ms after it ends.
+- Audio: the default pipes' formats are fixed (playback S16LE, 48 kHz, stereo; microphone S16LE, 48 kHz, mono); a
+  device's pipe takes its rate and channels, a Linux app's own pipe is 48 kHz stereo. The microphone starts up to
+  100 ms after an app begins to capture (its first samples are silence) and keeps recording about 300 ms after it
+  ends.
+- Audio devices: explicit routing follows the audio policy's stream rule, as PcSound's per-app outputs do. Two
+  devices that share one HAL stream (the speaker and the headphones of one sound card, two displays of one card,
+  two USB devices) cannot play two Linux streams at once: both play on the device the stream is on. A Bluetooth
+  microphone carries sound only while the call link is up, which pc-audio's source holds while it records. A Linux
+  app's own sink shows in Linux's output lists as "<app> (Android)".
 - Needs a device to validate: dmabuf import through minigbm on real GPUs (AMD, Intel, virtio-gpu),
   NV12 and P010 buffers from VA-API (Chrome, mpv) and their colors,
   SurfaceFlinger and HWC with imported buffers, pointer capture, the caption close flow, keyboard layouts,

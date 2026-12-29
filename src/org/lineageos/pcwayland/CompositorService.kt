@@ -53,12 +53,21 @@ class CompositorService : Service() {
     }
     private val syncRunnable = Runnable { syncShortcuts() }
 
+    // The daemon's watch_apps: each change is handed to the shortcut thread and looked at at once there (several
+    // queued at once make one look).
+    private val appEvents = AppEvents(object : AppEvents.Listener {
+        override fun onWatching() = onShortcutThread { shortcutSync.onWatching() }
+        override fun onAppsChanged(container: String) = onShortcutThread { shortcutSync.onAppsChanged(container) }
+        override fun onWatchEnded() = onShortcutThread { shortcutSync.onWatchEnded() }
+    })
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         appWatchWaker = { shortcutHandler.removeCallbacks(syncRunnable); shortcutHandler.post(syncRunnable) }
         tryStart()
         shortcutHandler.post(syncRunnable)
+        appEvents.start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -75,6 +84,7 @@ class CompositorService : Service() {
     override fun onDestroy() {
         instance = null
         appWatchWaker = null
+        appEvents.stop()
         main.removeCallbacksAndMessages(null)
         shortcutHandler.removeCallbacksAndMessages(null)
         shortcutThread.quitSafely()
@@ -133,6 +143,14 @@ class CompositorService : Service() {
     // container runs there is none until wakeAppWatch.
     private fun syncShortcuts() {
         shortcutSync.poll()?.let { shortcutHandler.postDelayed(syncRunnable, it) }
+    }
+
+    private fun onShortcutThread(change: () -> Unit) {
+        shortcutHandler.post {
+            change()
+            shortcutHandler.removeCallbacks(syncRunnable)
+            shortcutHandler.post(syncRunnable)
+        }
     }
 
     companion object {

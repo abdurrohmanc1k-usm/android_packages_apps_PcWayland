@@ -400,11 +400,16 @@ from more than one container ("Chromium (Flatpak) (arch)"). Each entry has its o
 `StartupWMClass`, keep their own window icon. pc-containerd looks for an icon first in the folders the entry itself
 comes from (Flatpak's exports for a Flatpak entry, the others for the rest) and only then in all of them.
 
-pc-containerd has no change signal (its `PROTOCOL.md` has no event for desktop files), so the service looks again
-on its own thread (`core/AppWatch.kt`): `list` every 5 s while a container runs, and nothing at all while none runs
-(every 30 s while the daemon cannot be reached). The looks start again when a container may have started: a session
-in a container says hello on the bridge (`LinuxBridgeService`), or `LaunchActivity` starts a stopped container
-(`CompositorService.wakeAppWatch`). `apps` is asked only for the running containers, for a container seen for the
+The service follows the desktop files with pc-containerd's `watch_apps` (its `PROTOCOL.md`), on a connection of its
+own that stays open (`AppEvents`, `DaemonClient.watchApps`). After the reply every container's `apps` is read once;
+then each `apps_changed` event (`files`: a `.desktop` file came, changed or went, coalesced by the daemon over 500 ms;
+`started`; `stopped`) reads `apps` again for the container it names, on the shortcut thread (`core/AppWatch.kt`), and
+nothing polls. A container never read yet (one created while the watch runs) is read at the next look. When the watch
+ends (the daemon restarted) the service polls while it connects again every 5 s (60 s after `io`, no inotify). A daemon
+without the watch answers `bad_request`; then polling stays, as before: `list` every 5 s while a container runs and
+nothing while none runs (every 30 s while the daemon cannot be reached), started again when a session in a container
+says hello on the bridge (`LinuxBridgeService`) or `LaunchActivity` starts a stopped container
+(`CompositorService.wakeAppWatch`). Polling asks `apps` only for the running containers, for a container seen for the
 first time and once more right after a container stops (stopped containers cannot install anything, so their list
 is remembered). The launcher is
 touched only when the list of apps differs from the last one, and a container that could not be read
@@ -1192,9 +1197,9 @@ Clean places to add them:
 
 ## Limits
 
-- Launcher: 600 Linux apps at most (40 holder activities times ShortcutManager's limit); 8 actions per app. Apps are
-  looked for only while a container runs (no daemon event for desktop files); a desktop file written into a stopped
-  container's home from Android shows up once the container starts.
+- Launcher: 600 Linux apps at most (40 holder activities times ShortcutManager's limit); 8 actions per app. The daemon
+  watches only running containers: a desktop file written into a stopped container's home from Android, or a container
+  renamed while stopped, shows up once the container starts.
 - Opening and installing: an app is reported as closed while opening only when it ends with an error within the
   120 s pc-containerd follows it; a launcher that ends with 0 and whose real app then fails is not, and the opening
   notification just ends after 60 seconds. "Install with Linux" takes .deb, .rpm, .flatpakref and

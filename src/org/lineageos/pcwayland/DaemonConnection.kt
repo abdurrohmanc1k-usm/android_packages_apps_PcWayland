@@ -52,4 +52,19 @@ object DaemonConnection {
             runCatching { socket.close() }
         }
     }
+
+    /**
+     * A connection the caller keeps and closes (a long request such as `watch_apps`, which another thread ends by
+     * closing it); null when the daemon cannot be reached.
+     */
+    fun open(): LocalSocket? {
+        val socket = LocalSocket()
+        return try {
+            socket.connect(LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.RESERVED))
+            socket
+        } catch (e: IOException) {
+            runCatching { socket.close() }
+            null
+        }
+    }
 }

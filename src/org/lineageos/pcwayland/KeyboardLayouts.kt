@@ -12,12 +12,18 @@ import java.io.File
 
 /**
  * The keyboard layout Android uses, turned into the table the compositor builds its xkb keymap from:
- * Generic.kl gives each evdev code its key, the physical keyboard's KeyCharacterMap (with the layout the
- * person picked in Settings) gives what each key types.
+ * Generic.kl gives each evdev code its key unless the selected layout remaps the scan code (`map key`),
+ * the physical keyboard's KeyCharacterMap (with the layout the person picked in Settings) gives what each
+ * key types.
  */
 class KeyboardLayouts(private val context: Context) : InputManager.InputDeviceListener {
     private val input = context.getSystemService(InputManager::class.java)
     val layout: KeyLayout = readGenericLayout()
+
+    /** The selected layout's `map key <scan code> <key>` lines, as Android applies them over Generic.kl. */
+    @Volatile
+    var scanCodeRemap: Map<Int, String> = emptyMap()
+        private set
 
     fun start() {
         input.registerInputDeviceListener(this, null)
@@ -33,14 +39,24 @@ class KeyboardLayouts(private val context: Context) : InputManager.InputDeviceLi
     private fun sendKeymap() {
         val keyboard = physicalKeyboard()
         val characters = keyboard?.keyCharacterMap ?: KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
-        val table = KeymapTable.build(layout) { keyName, level ->
+        scanCodeRemap = readScanCodeRemap(characters)
+        val table = KeymapTable.build(layout, scanCodeRemap) { keyName, level ->
             val keyCode = KeyEvent.keyCodeFromString("KEYCODE_$keyName")
             if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return@build 0
-            val placed = keyboard?.getKeyCodeForKeyLocation(keyCode) ?: keyCode
-            characters.get(placed, LEVEL_META[level])
+            characters.get(keyCode, LEVEL_META[level])
         }
         NativeCompositor.nativeSetKeymap(table)
     }
+
+    // The device's KeyCharacterMap carries the selected layout's `map key` lines (KeyCharacterMap::combine
+    // adds the layout as an overlay), and mapKey answers per scan code, the way InputReader maps a key event.
+    // Generic.kl alone gives scan codes 43 and 86 the same key, so both typed the same (#702). The scan code
+    // is already placed here: getKeyCodeForKeyLocation on top would apply the remap twice (German Y/Z swap
+    // back), and its per-device remapping only covers modifier keys, none of them typing keys.
+    private fun readScanCodeRemap(characters: KeyCharacterMap): Map<Int, String> = layout.scanCodes.asSequence()
+        .map { it to characters.getMappedKeyOrDefault(it, KeyEvent.KEYCODE_UNKNOWN) }
+        .filter { (_, keyCode) -> keyCode != KeyEvent.KEYCODE_UNKNOWN }
+        .associate { (scanCode, keyCode) -> scanCode to KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_") }
 
     private fun physicalKeyboard(): InputDevice? = input.inputDeviceIds.asSequence()
         .mapNotNull { input.getInputDevice(it) }

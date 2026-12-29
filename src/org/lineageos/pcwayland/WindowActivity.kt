@@ -287,7 +287,8 @@ open class WindowActivity : Activity() {
         if (isKeptByAndroid(event) || event.keyCode in ANDROID_KEYS || window == 0) return false
         if (isLeftToAndroid(event, isPressed)) return false
         val keyName = KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_")
-        val code = KeymapTable.evdevCodeOf(event.scanCode, keyName, (application as WaylandApp).keyboards.layout) ?: return false
+        val keyboards = (application as WaylandApp).keyboards
+        val code = KeymapTable.evdevCodeOf(event.scanCode, keyName, keyboards.layout, keyboards.scanCodeRemap) ?: return false
         if (isPressed && event.repeatCount > 0) return true
         NativeCompositor.nativeKey(window, code, isPressed, event.eventTime)
         return true

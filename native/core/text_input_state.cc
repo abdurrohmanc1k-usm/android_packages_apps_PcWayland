@@ -9,9 +9,19 @@ bool TextInputFields::canSubmit() const {
     return std::find(actions.begin(), actions.end(), kTextInputActionSubmit) != actions.end();
 }
 
+uint32_t textInputPurposeFromV1(uint32_t purpose) {
+    constexpr uint32_t kFirstShifted = 9;  // v1 date
+    return purpose >= kFirstShifted ? purpose + 1 : purpose;
+}
+
 // Enable and disable both start over: what the last enable set is gone.
 void TextInputState::enable() {
     pending_ = TextInputFields{.isEnabled = true};
+    hasEnable_ = true;
+}
+
+void TextInputState::activate() {
+    pending_.isEnabled = true;
     hasEnable_ = true;
 }
 

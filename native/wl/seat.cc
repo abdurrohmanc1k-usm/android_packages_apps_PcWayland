@@ -15,6 +15,7 @@
 #include "relative-pointer-unstable-v1-server-protocol.h"
 #include "wl/gestures.h"
 #include "wl/selection.h"
+#include "wl/shortcuts_inhibit.h"
 #include "wl/dnd.h"
 #include "wl/server.h"
 #include "wl/surface.h"
@@ -791,6 +792,7 @@ void Seat::setKeyboardFocus(WindowId id, bool isFocused) {
     if (!isFocused && keyboardWindow_ == id) keyboardWindow_ = 0;
     updateKeyboardFocus();
     updateConstraint();
+    server_.shortcutsInhibit().refresh();
 }
 
 void Seat::updateKeyboardFocus() {
@@ -859,6 +861,7 @@ void Seat::onSurfaceGone(Surface& surface) {
     if (keyboardFocus_ && surface.isAncestorOf(keyboardFocus_)) {
         keyboardFocus_ = nullptr;
         server_.selection().onKeyboardFocus(nullptr);
+        server_.shortcutsInhibit().refresh();
     }
 }
 

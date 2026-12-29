@@ -24,6 +24,7 @@
 #include "wl/gestures.h"
 #include "wl/seat.h"
 #include "wl/selection.h"
+#include "wl/shortcuts_inhibit.h"
 #include "wl/tablet.h"
 #include "wl/text_input.h"
 #include "wl/tray.h"
@@ -43,7 +44,7 @@ bool gHasStylus = false;
 
 struct Callbacks {
     jmethodID mapped, changed, unmapped, request, drag, sized, cursor, lock, trayItem, trayRemoved, clipboard, textInput,
-        inputPanel, dragStart, keyMonitor, clientPid, displayRequest, icon;
+        inputPanel, dragStart, keyMonitor, clientPid, displayRequest, icon, capture;
 } gCallbacks;
 
 JNIEnv* envForThisThread() {
@@ -162,6 +163,12 @@ public:
         clearException(env);
         env->DeleteLocalRef(name);
         if (pixels) env->DeleteLocalRef(pixels);
+    }
+
+    void onKeyboardCapture(WindowId window, bool isCaptured) override {
+        JNIEnv* env = envForThisThread();
+        env->CallStaticVoidMethod(gClass, gCallbacks.capture, jint(window), jboolean(isCaptured));
+        clearException(env);
     }
 
     // The menu goes as parallel arrays, the labels in one array, each ended by a 0 byte (clampTrayText
@@ -361,6 +368,11 @@ void nativeDetach(JNIEnv*, jclass, jint window) {
 
 void nativeFocus(JNIEnv*, jclass, jint window, jboolean isFocused) {
     post([=](Server& server, Presenter&) { server.setWindowFocus(WindowId(window), isFocused); });
+}
+
+// Android took the keyboard capture of the window back (the user held Esc): the inhibitor goes inactive.
+void nativeKeyboardCaptureEnded(JNIEnv*, jclass, jint window) {
+    post([=](Server& server, Presenter&) { server.shortcutsInhibit().onCaptureEnded(WindowId(window)); });
 }
 
 void nativeStates(JNIEnv*, jclass, jint window, jboolean isMaximized, jboolean isFullscreen, jboolean isSuspended) {
@@ -708,6 +720,7 @@ const JNINativeMethod kMethods[] = {
     {"nativeResize", "(III)V", reinterpret_cast<void*>(nativeResize)},
     {"nativeDetach", "(I)V", reinterpret_cast<void*>(nativeDetach)},
     {"nativeFocus", "(IZ)V", reinterpret_cast<void*>(nativeFocus)},
+    {"nativeKeyboardCaptureEnded", "(I)V", reinterpret_cast<void*>(nativeKeyboardCaptureEnded)},
     {"nativeStates", "(IZZZ)V", reinterpret_cast<void*>(nativeStates)},
     {"nativeClose", "(I)V", reinterpret_cast<void*>(nativeClose)},
     {"nativeForceClose", "(I)V", reinterpret_cast<void*>(nativeForceClose)},
@@ -769,6 +782,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gCallbacks.sized = env->GetStaticMethodID(gClass, "onWindowSized", "(IIIII)V");
     gCallbacks.cursor = env->GetStaticMethodID(gClass, "onCursor", "(I[IIIIIIII)V");
     gCallbacks.icon = env->GetStaticMethodID(gClass, "onWindowIcon", "(I[B[II)V");
+    gCallbacks.capture = env->GetStaticMethodID(gClass, "onKeyboardCapture", "(IZ)V");
     gCallbacks.lock = env->GetStaticMethodID(gClass, "onPointerLock", "(IZ)V");
     gCallbacks.trayItem = env->GetStaticMethodID(gClass, "onTrayItem", "(I[B[BIZIII[B[I[I[I[B)V");
     gCallbacks.trayRemoved = env->GetStaticMethodID(gClass, "onTrayItemRemoved", "(I)V");

@@ -26,6 +26,7 @@ class Outputs;
 class Dmabuf;
 class Activation;
 class ToplevelIcons;
+class ShortcutsInhibit;
 class Tray;
 class Selection;
 class PrimarySelection;
@@ -58,6 +59,7 @@ public:
     Outputs& outputs() const { return *outputs_; }
     Tray& tray() const { return *tray_; }
     Activation& activation() const { return *activation_; }
+    ShortcutsInhibit& shortcutsInhibit() const { return *shortcutsInhibit_; }
     Selection& selection() const { return *selection_; }
     PrimarySelection& primarySelection() const { return *primarySelection_; }
     Dnd& dnd() const { return *dnd_; }
@@ -147,6 +149,7 @@ private:
     std::unique_ptr<Dmabuf> dmabuf_;
     std::unique_ptr<Activation> activation_;
     std::unique_ptr<ToplevelIcons> toplevelIcons_;
+    std::unique_ptr<ShortcutsInhibit> shortcutsInhibit_;
     std::unique_ptr<Tray> tray_;
     std::unique_ptr<Selection> selection_;
     std::unique_ptr<PrimarySelection> primarySelection_;

@@ -23,6 +23,7 @@ public:
     virtual void onWindowSized(WindowId window, Size clientPx, Size framePx) = 0;
     virtual void onCursor(WindowId window, const std::optional<CursorImage>& image) = 0;
     virtual void onPointerLock(WindowId window, bool isLocked) = 0;
+    virtual void onKeyboardCapture(WindowId /*window*/, bool /*isCaptured*/) {}
     virtual void onTrayItemChanged(TrayItemId item, const TrayItemState& state) = 0;
     virtual void onTrayItemRemoved(TrayItemId item) = 0;
     virtual void onClipboard(ClipKind kind, const std::vector<uint8_t>& bytes) = 0;

@@ -43,6 +43,8 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         var closeWatch: Runnable? = null,
         // The icon the app gave the window (xdg_toplevel_icon_v1); null: the desktop file's.
         var clientIcon: Bitmap? = null,
+        // zwp_keyboard_shortcuts_inhibitor_v1 is active: the Activity asks Android for keyboard capture.
+        var isKeyboardCaptured: Boolean = false,
     )
 
     /** The Activity a window opens in, and the height of the caption Android draws above it. */
@@ -234,6 +236,12 @@ class WindowHub(private val context: Context) : NativeCompositor.Listener {
         val record = records[window] ?: return
         record.clientIcon = AppCatalog(context).bitmapForIconName(name) ?: pixels?.let { IconBitmaps.fromPixels(it, size, ICON_PX) }
         record.activity?.updateTaskDescription()
+    }
+
+    override fun onKeyboardCapture(window: Int, isCaptured: Boolean) {
+        val record = records[window] ?: return
+        record.isKeyboardCaptured = isCaptured
+        record.activity?.applyKeyboardCapture()
     }
 
     override fun onPointerLock(window: Int, isLocked: Boolean) {

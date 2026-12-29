@@ -159,6 +159,9 @@ public:
     virtual void present(const WindowFrame& frame) = 0;
     virtual void onCursor(WindowId window, const std::optional<CursorImage>& image) = 0;
     virtual void onPointerLock(WindowId window, bool isLocked) = 0;
+    // zwp_keyboard_shortcuts_inhibitor_v1: the window's focused client keeps the system's shortcuts (Android's
+    // keyboard capture) while [isCaptured]. Android reports a break out (the user left it) through ShortcutsInhibit::onCaptureEnded.
+    virtual void onKeyboardCapture(WindowId /*window*/, bool /*isCaptured*/) {}
     // The size the client settled on, once it has acked the configure carrying the window's size:
     // another one when it keeps its own (a minimum size, a terminal's character grid, an app or an
     // X11 window resizing itself). The Android window follows it, so no black band shows around the

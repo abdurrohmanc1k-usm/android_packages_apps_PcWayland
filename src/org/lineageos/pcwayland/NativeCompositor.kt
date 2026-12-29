@@ -39,6 +39,8 @@ object NativeCompositor {
         // xdg_toplevel_icon_v1: the icon the app gave the window (a name, and the pixels of its largest buffer, ARGB,
         // [size] on a side), or neither when it took it back.
         fun onWindowIcon(window: Int, name: String, pixels: IntArray?, size: Int) {}
+        // zwp_keyboard_shortcuts_inhibitor_v1: the window keeps the system's shortcuts while [isCaptured].
+        fun onKeyboardCapture(window: Int, isCaptured: Boolean) {}
         // The text field of the window's focused surface changed (zwp_text_input_v3), and the client asked
         // for the on-screen keyboard to show or hide.
         fun onTextInput(window: Int, field: TextFieldReport) {}
@@ -140,6 +142,9 @@ object NativeCompositor {
     fun onWindowIcon(window: Int, name: ByteArray, pixels: IntArray?, size: Int) =
         onMain { onWindowIcon(window, name.decodeToString(), pixels, size) }
 
+    @JvmStatic
+    fun onKeyboardCapture(window: Int, isCaptured: Boolean) = onMain { onKeyboardCapture(window, isCaptured) }
+
     /** The cursor rectangle is in window pixels, width -1 when the client sends none. */
     @JvmStatic
     fun onTextInput(
@@ -230,6 +235,9 @@ object NativeCompositor {
     @JvmStatic external fun nativeResize(window: Int, width: Int, height: Int)
     @JvmStatic external fun nativeDetach(window: Int)
     @JvmStatic external fun nativeFocus(window: Int, isFocused: Boolean)
+
+    /** The system took the window's keyboard capture back: the client's shortcuts inhibitor goes inactive. */
+    @JvmStatic external fun nativeKeyboardCaptureEnded(window: Int)
     @JvmStatic external fun nativeStates(window: Int, isMaximized: Boolean, isFullscreen: Boolean, isSuspended: Boolean)
     @JvmStatic external fun nativeClose(window: Int)
     @JvmStatic external fun nativeForceClose(window: Int)

@@ -17,6 +17,16 @@ data class AppShortcut(val id: String, val label: String, val app: LinuxApp) {
             return WINDOW_MATCHES.firstNotNullOfOrNull { matches -> ordered.firstOrNull { matches(it.app, appId) } }
         }
 
+        /**
+         * The app whose desktop file names [iconName] (Icon=) or is called that, for a window whose app gave an icon
+         * name (xdg_toplevel_icon_v1): the icon the daemon found for that file is the one the name stands for.
+         */
+        fun ofIconName(shortcuts: List<AppShortcut>, iconName: String): AppShortcut? {
+            if (iconName.isEmpty()) return null
+            val ordered = shortcuts.sortedBy { it.app.isHidden }
+            return ordered.firstOrNull { it.app.icon == iconName } ?: ordered.firstOrNull { it.app.id.equals(iconName, ignoreCase = true) }
+        }
+
         private val WINDOW_MATCHES: List<(LinuxApp, String) -> Boolean> = listOf(
             { app, appId -> app.id.equals(appId, ignoreCase = true) },
             { app, appId -> app.startupWmClass?.equals(appId, ignoreCase = true) == true },

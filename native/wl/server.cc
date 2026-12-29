@@ -8,6 +8,8 @@
 
 #include "wl/activation.h"
 #include "wl/idle_inhibit.h"
+#include "wl/shortcuts_inhibit.h"
+#include "wl/toplevel_icon.h"
 #include "wl/dmabuf.h"
 #include "wl/dnd.h"
 #include "wl/outputs.h"
@@ -87,6 +89,8 @@ Server::Server(Scene& scene, ServerConfig config)
     dmabuf_ = std::make_unique<Dmabuf>(*this);
     activation_ = std::make_unique<Activation>(*this);
     idleInhibit_ = std::make_unique<IdleInhibit>(*this);
+    toplevelIcons_ = std::make_unique<ToplevelIcons>(*this);
+    shortcutsInhibit_ = std::make_unique<ShortcutsInhibit>(*this);
     tray_ = std::make_unique<Tray>(*this);
     primarySelection_ = std::make_unique<PrimarySelection>(*this);
     dnd_ = std::make_unique<Dnd>(*this);
@@ -104,6 +108,8 @@ Server::~Server() {
     primarySelection_.reset();
     tray_.reset();
     idleInhibit_.reset();
+    shortcutsInhibit_.reset();
+    toplevelIcons_.reset();
     activation_.reset();
     dmabuf_.reset();
     seat_.reset();

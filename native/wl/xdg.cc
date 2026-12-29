@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <utility>
 
 #include "wl/idle_inhibit.h"
 #include "wl/input_method.h"
@@ -379,6 +380,7 @@ void XdgSurface::onCommit(Surface& surface) {
              if (s.popup_) s.server_.seat().onPopupUnmapped(*s.popup_);
          }},
     };
+    if (toplevel_) toplevel_->applyIcon();
     kHandlers.at(result.action)(*this);
     if (toplevel_) toplevel_->reportSize();
 }
@@ -630,6 +632,7 @@ void XdgToplevel::onMapped() {
     window_->isSelfDecorated = isSelfDecorated();
     window_->hasAnnounced = true;
     xdg_->server().scene().onWindowMapped(window_->id(), window_->info());
+    if (!icon_.isEmpty()) xdg_->server().scene().onWindowIcon(window_->id(), icon_);
     if (!window_->wantsFullscreen) return;
     if (window_->fullscreenDisplay) xdg_->server().scene().onWindowDisplayRequest(window_->id(), *window_->fullscreenDisplay);
     xdg_->server().scene().onWindowRequest(window_->id(), WindowRequest::Fullscreen);
@@ -665,6 +668,17 @@ void XdgToplevel::reportSize() {
     w->sizedClientPx = clientPx;
     w->sizedFramePx = framePx;
     xdg_->server().scene().onWindowSized(w->id(), clientPx, framePx);
+}
+
+void XdgToplevel::setIcon(WindowIcon icon) { pendingIcon_ = std::move(icon); }
+
+// Before the window is announced the icon waits for onMapped, which hands it to the scene with the window.
+void XdgToplevel::applyIcon() {
+    if (!pendingIcon_) return;
+    icon_ = std::move(*pendingIcon_);
+    pendingIcon_.reset();
+    if (!window_ || !window_->hasAnnounced) return;
+    xdg_->server().scene().onWindowIcon(window_->id(), icon_);
 }
 
 void XdgToplevel::notifyChanged() {

@@ -47,6 +47,7 @@ open class WindowActivity : Activity() {
         hub.attach(window, this)
         setIdleInhibited(hub.isIdleInhibited(window))
         updateTaskDescription()
+        applyKeyboardCapture()
     }
 
     override fun onStart() {
@@ -109,6 +110,7 @@ open class WindowActivity : Activity() {
     override fun onDestroy() {
         dismissNotResponding()
         fit.stop()
+        hub.recordOf(window)?.isKeyboardCaptured = false
         hub.detach(window, this)
         if (isFinishing && !isFinishingByClient && window != 0) hub.onRemovedBySystem(window)
         super.onDestroy()
@@ -121,9 +123,30 @@ open class WindowActivity : Activity() {
     fun updateTaskDescription() {
         val record = hub.recordOf(window) ?: return
         val label = record.title.ifEmpty { record.appId }
-        val icon = AppCatalog(this).bitmapForAppId(record.appId)
+        // The icon the app gave its window wins; without one (or after it took it back) it is the desktop file's.
+        val icon = record.clientIcon ?: AppCatalog(this).bitmapForAppId(record.appId)
         @Suppress("DEPRECATION")
         setTaskDescription(ActivityManager.TaskDescription(label, icon))
+    }
+
+    /**
+     * Keyboard capture follows the client's shortcuts inhibitor (Android 17, CAPTURE_KEYBOARD): the system then leaves
+     * Alt+Tab, Meta and Ctrl+Alt to the window. The user leaves it with a long Esc, which closes the task, or by
+     * moving to another window; the compositor is told when the system turns it off.
+     */
+    fun applyKeyboardCapture() {
+        val isCaptured = hub.recordOf(window)?.isKeyboardCaptured == true
+        // getWindow(): `window` is the compositor's id here.
+        val attributes = getWindow().attributes
+        if (attributes.hasKeyboardCapture() == isCaptured) return
+        attributes.setKeyboardCaptureEnabled(isCaptured)
+        getWindow().attributes = attributes
+    }
+
+    override fun onWindowAttributesChanged(params: android.view.WindowManager.LayoutParams) {
+        super.onWindowAttributesChanged(params)
+        val isWanted = hub.recordOf(window)?.isKeyboardCaptured == true
+        if (isWanted && !params.hasKeyboardCapture()) NativeCompositor.nativeKeyboardCaptureEnded(window)
     }
 
     /** The client did not answer a close in time: Close app ends it, Wait asks again later. */

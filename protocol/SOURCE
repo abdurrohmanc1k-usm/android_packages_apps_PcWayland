@@ -7,3 +7,5 @@ tablet-unstable-v2.xml (pens) and pointer-gestures-unstable-v1.xml (version 3, w
 text-input-unstable-v3.xml (version 2: the submit action and show/hide_input_panel) is offered as a global: Android's input method types into Linux apps.
 idle-inhibit-unstable-v1.xml (version 1, from wayland-protocols 1.50, unchanged) is offered as a global: a player holding an inhibitor keeps Android's screen on.
 input-method-unstable-v2.xml and virtual-keyboard-unstable-v1.xml are copied unchanged from wlroots 0.18.2 (protocol/, https://gitlab.freedesktop.org/wlroots/wlroots, MIT license; wayland-protocols does not ship them). They are offered as globals: a Wayland input method (Fcitx5) serves the Linux apps and types through a virtual keyboard.
+xdg-toplevel-icon-v1.xml (staging) is offered as a global: a window's icon from the app itself (a name, or the largest of its shm buffers), for AppImages, Wine and the like whose app_id matches no desktop file.
+keyboard-shortcuts-inhibit-unstable-v1.xml is offered as a global: a virtual machine or remote desktop window keeps Alt+Tab, Meta and Ctrl+Alt while it has focus (Android's keyboard capture).

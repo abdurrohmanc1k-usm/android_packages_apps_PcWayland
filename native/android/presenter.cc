@@ -192,6 +192,10 @@ void Presenter::onWindowIdleInhibit(WindowId window, bool isInhibited) {
 
 void Presenter::onPointerLock(WindowId window, bool isLocked) { bridge_.onPointerLock(window, isLocked); }
 
+void Presenter::onWindowIcon(WindowId window, const WindowIcon& icon) { bridge_.onWindowIcon(window, icon); }
+
+void Presenter::onKeyboardCapture(WindowId window, bool isCaptured) { bridge_.onKeyboardCapture(window, isCaptured); }
+
 Presenter::Node& Presenter::nodeFor(WindowLayers& window, const NodeState& state) {
     auto found = window.nodes.find(state.id);
     if (found != window.nodes.end()) return found->second;

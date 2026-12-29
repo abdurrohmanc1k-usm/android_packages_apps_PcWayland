@@ -138,6 +138,9 @@ public:
     void sendConfigureEvent(const Configure& configure);
     void onMapped();
     void onUnmapped();
+    // xdg_toplevel_icon_v1.set_icon: double-buffered, so it waits for the next commit (applyIcon).
+    void setIcon(WindowIcon icon);
+    void applyIcon();
     // After each commit: tells the scene the size the client settled on (Scene::onWindowSized).
     void reportSize();
     void sendClose();
@@ -169,6 +172,8 @@ private:
     Size maxSize_;
     wl_resource* decoration_ = nullptr;
     bool wantsClientSide_ = false;
+    WindowIcon icon_;
+    std::optional<WindowIcon> pendingIcon_;
     wl_listener parentDestroyed_{};
 };
 

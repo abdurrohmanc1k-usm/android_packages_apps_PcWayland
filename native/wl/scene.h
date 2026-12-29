@@ -51,6 +51,15 @@ struct WindowInfo {
     bool isSelfDecorated = false;
 };
 
+// The icon a client gave its window (xdg_toplevel_icon_v1): a name, and the pixels of the largest buffer it added,
+// square, 0xAARRGGBB not premultiplied. Empty: the client has none, or took it back.
+struct WindowIcon {
+    std::string name;
+    int32_t size = 0;
+    std::vector<uint32_t> pixels;
+    bool isEmpty() const { return name.empty() && pixels.empty(); }
+};
+
 enum class WindowRequest { Fullscreen, ExitFullscreen, Minimize, Maximize, ExitMaximize, Activate };
 
 // One surface of a window's tree, as it should look after the commit. Positions are logical and
@@ -136,6 +145,8 @@ public:
     virtual void onWindowMapped(WindowId window, const WindowInfo& info) = 0;
     virtual void onWindowChanged(WindowId window, const WindowInfo& info) = 0;
     virtual void onWindowUnmapped(WindowId window) = 0;
+    // xdg_toplevel_icon_v1.set_icon took effect (also an empty icon: back to the desktop file's).
+    virtual void onWindowIcon(WindowId /*window*/, const WindowIcon& /*icon*/) {}
     virtual void onWindowRequest(WindowId window, WindowRequest request) = 0;
     // xdg_toplevel.set_fullscreen named an output: the window should go to that Android display. Sent before the
     // Fullscreen request it belongs to.
@@ -148,6 +159,9 @@ public:
     virtual void present(const WindowFrame& frame) = 0;
     virtual void onCursor(WindowId window, const std::optional<CursorImage>& image) = 0;
     virtual void onPointerLock(WindowId window, bool isLocked) = 0;
+    // zwp_keyboard_shortcuts_inhibitor_v1: the window's focused client keeps the system's shortcuts (Android's
+    // keyboard capture) while [isCaptured]. Android reports a break out (the user left it) through ShortcutsInhibit::onCaptureEnded.
+    virtual void onKeyboardCapture(WindowId /*window*/, bool /*isCaptured*/) {}
     // The size the client settled on, once it has acked the configure carrying the window's size:
     // another one when it keeps its own (a minimum size, a terminal's character grid, an app or an
     // X11 window resizing itself). The Android window follows it, so no black band shows around the

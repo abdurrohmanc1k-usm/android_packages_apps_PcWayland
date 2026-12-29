@@ -57,6 +57,12 @@ object IconBitmaps {
         return Bitmap.createBitmap(colors, icon.width, icon.height, Bitmap.Config.ARGB_8888)
     }
 
+    /** A square of [size] pixels, 0xAARRGGBB not premultiplied (an app's own window icon), at most [px] a side. */
+    fun fromPixels(pixels: IntArray, size: Int, px: Int): Bitmap? {
+        if (size <= 0 || pixels.size != size * size) return null
+        return scaleDown(Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888), px)
+    }
+
     private fun scaleDown(bitmap: Bitmap, px: Int): Bitmap {
         val side = maxOf(bitmap.width, bitmap.height)
         if (side <= px) return bitmap

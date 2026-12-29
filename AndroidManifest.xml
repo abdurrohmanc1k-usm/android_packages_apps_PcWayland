@@ -38,6 +38,13 @@
          (VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR); a system uid of a user other than 0 needs this for it. -->
     <uses-permission android:name="android.permission.CAPTURE_VIDEO_OUTPUT" />
 
+    <!-- The containers' cameras (LinuxCamera): a camera opens only while a Linux app streams it, once the container
+         may use it, with Android's indicator. LinuxCameraService stays in the foreground (type camera) meanwhile, so
+         a call keeps its picture while its window is behind another app. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+
     <!-- SystemUI shows the containers' tray icons through TrayService. -->
     <permission
         android:name="org.lineageos.pcwayland.permission.TRAY"
@@ -539,6 +546,11 @@
         <service
             android:name=".CompositorService"
             android:exported="false" />
+
+        <service
+            android:name=".LinuxCameraService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
 
         <service
             android:name=".TrayService"

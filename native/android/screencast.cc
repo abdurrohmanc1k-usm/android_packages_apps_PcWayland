@@ -19,50 +19,12 @@ namespace {
 
 constexpr char kClassName[] = "org/lineageos/pcwayland/ScreenCastNative";
 
-// x11/pc-screencast/cast_socket.h, the container's side: the same 80 bytes, the same numbers.
-constexpr uint32_t kMessageBuffer = 1;
-constexpr uint32_t kMessageFrame = 2;
-constexpr uint32_t kMessageRelease = 3;
-constexpr uint32_t kMessageClear = 4;
-constexpr uint32_t kMaxPlanes = 4;
-
-struct CastMessage {
-    uint32_t type;
-    uint32_t slot;
-    uint32_t width;
-    uint32_t height;
-    uint32_t format;
-    uint32_t planes;
-    uint64_t modifier;
-    uint32_t strides[kMaxPlanes];
-    uint32_t offsets[kMaxPlanes];
-    uint64_t sequence;
-    uint64_t timeNs;
-};
-static_assert(sizeof(CastMessage) == 80, "the cast socket's message is 80 bytes on both sides");
+constexpr uint32_t kMessageBuffer = kCastMessageBuffer;
+constexpr uint32_t kMessageFrame = kCastMessageFrame;
+constexpr uint32_t kMessageRelease = kCastMessageRelease;
+constexpr uint32_t kMessageClear = kCastMessageClear;
+constexpr uint32_t kMaxPlanes = kCastMaxPlanes;
 static_assert(kMaxPlanes == DRV_MAX_PLANES);
-
-bool sendMessage(int socket, const CastMessage& message, const int* fds, uint32_t count) {
-    iovec part = {const_cast<CastMessage*>(&message), sizeof message};
-    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * kMaxPlanes)] = {};
-    msghdr header{};
-    header.msg_iov = &part;
-    header.msg_iovlen = 1;
-    if (count > 0) {
-        header.msg_control = control;
-        header.msg_controllen = CMSG_SPACE(sizeof(int) * count);
-        cmsghdr* c = CMSG_FIRSTHDR(&header);
-        c->cmsg_level = SOL_SOCKET;
-        c->cmsg_type = SCM_RIGHTS;
-        c->cmsg_len = CMSG_LEN(sizeof(int) * count);
-        std::memcpy(CMSG_DATA(c), fds, sizeof(int) * count);
-    }
-    for (;;) {
-        ssize_t n = sendmsg(socket, &header, MSG_NOSIGNAL);
-        if (n < 0 && errno == EINTR) continue;
-        return n == ssize_t(sizeof message);
-    }
-}
 
 // The buffer's dmabufs and layout from minigbm's handle (the reverse of importer.cc). The fds stay the handle's:
 // SCM_RIGHTS gives the container its own.
@@ -93,7 +55,7 @@ jboolean nativeSendBuffer(JNIEnv* env, jclass, jint socket, jint slot, jobject h
         message.offsets[p] = handle->offsets[p];
         fds[p] = handle->fds[p];
     }
-    return sendMessage(socket, message, fds, planes);
+    return sendCastMessage(socket, message, fds, planes);
 }
 
 jboolean nativeSendFrame(JNIEnv*, jclass, jint socket, jint slot, jlong sequence, jlong timeNs) {
@@ -102,13 +64,13 @@ jboolean nativeSendFrame(JNIEnv*, jclass, jint socket, jint slot, jlong sequence
     message.slot = uint32_t(slot);
     message.sequence = uint64_t(sequence);
     message.timeNs = uint64_t(timeNs);
-    return sendMessage(socket, message, nullptr, 0);
+    return sendCastMessage(socket, message, nullptr, 0);
 }
 
 jboolean nativeSendClear(JNIEnv*, jclass, jint socket) {
     CastMessage message{};
     message.type = kMessageClear;
-    return sendMessage(socket, message, nullptr, 0);
+    return sendCastMessage(socket, message, nullptr, 0);
 }
 
 // Blocks for the container's next release: its slot, or -1 once the socket ends (the container closed it, or
@@ -131,6 +93,29 @@ const JNINativeMethod kMethods[] = {
 };
 
 }  // namespace
+
+bool sendCastMessage(int socket, const CastMessage& message, const int* fds, uint32_t count) {
+    iovec part = {const_cast<CastMessage*>(&message), sizeof message};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * kMaxPlanes)] = {};
+    msghdr header{};
+    header.msg_iov = &part;
+    header.msg_iovlen = 1;
+    if (count > kMaxPlanes) return false;
+    if (count > 0) {
+        header.msg_control = control;
+        header.msg_controllen = CMSG_SPACE(sizeof(int) * count);
+        cmsghdr* c = CMSG_FIRSTHDR(&header);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int) * count);
+        std::memcpy(CMSG_DATA(c), fds, sizeof(int) * count);
+    }
+    for (;;) {
+        ssize_t n = sendmsg(socket, &header, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        return n == ssize_t(sizeof message);
+    }
+}
 
 bool registerScreenCast(JNIEnv* env) {
     jclass local = env->FindClass(kClassName);

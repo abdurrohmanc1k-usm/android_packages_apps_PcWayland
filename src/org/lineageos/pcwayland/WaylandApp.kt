@@ -22,6 +22,9 @@ class WaylandApp : Application() {
     /** The containers' xdg-desktop-portal backend (another service of the bridge). */
     val portal by lazy { LinuxPortal(this) }
 
+    /** The containers' cameras: Android's cameras for pc-camera's PipeWire nodes (another service of the bridge). */
+    val camera by lazy { LinuxCamera(this) }
+
     override fun onCreate() {
         super.onCreate()
         windows = WindowHub(this)

@@ -42,13 +42,15 @@ import kotlin.reflect.KClass
 class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
     /**
      * A request the person answers in [PortalActivity]; [printFile] is the PDF of a print request, [shortcutPlan] what a
-     * bind request asks for.
+     * bind request asks for. [onAnswer] takes the answer of a question asked for Android itself (the camera): the
+     * button chosen, or null when the question went without one.
      */
     class Waiting(
         val peer: BridgePeer,
         val request: PortalRequest,
         val printFile: File? = null,
         val shortcutPlan: LinuxShortcuts.Plan? = null,
+        val onAnswer: ((Boolean?) -> Unit)? = null,
     )
 
     override val service = Portal.SERVICE
@@ -105,6 +107,11 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
             remote.stop(peer, request.id)
             waiting.entries.removeIf { it.value.peer == peer && it.value.request.id == request.id }
         },
+        PortalRequest.CameraAccess::class to { peer, request, _ ->
+            app.camera.access.ask(peer, (request as PortalRequest.CameraAccess).appId) { isAllowed ->
+                answer(peer, request.id, responseOf(isAllowed, Portal.RESPONSE_CANCELLED))
+            }
+        },
     )
 
     // What a "yes" in PortalActivity starts, by request kind; the others are answered with it at once.
@@ -145,7 +152,9 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         peers.remove(peer)
         wakeLocks.keys.filter { it.first == peer }.forEach { wakeLocks.remove(it)?.release() }
         casts.keys.filter { it.first == peer }.forEach { casts.remove(it)?.stop() }
-        waiting.entries.removeIf { it.value.peer == peer }
+        waiting.entries.filter { it.value.peer == peer }.forEach { (token, entry) ->
+            if (waiting.remove(token, entry)) entry.onAnswer?.invoke(null)
+        }
         shortcuts.onDisconnected(peer)
         remote.onDisconnected(peer)
     }
@@ -177,14 +186,30 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         }
     }
 
-    /** PortalActivity: the person's answer to a question, or how a print request ended. */
+    /**
+     * PortalActivity: the person's answer to a question, or how a print request ended. A question asked for Android
+     * itself that ends here was not answered by a button (dismissed, or it could not be shown).
+     */
     fun onAnswered(token: String, isDone: Boolean) {
         val entry = waiting.remove(token) ?: return
+        entry.onAnswer?.let { return it(null) }
         entry.printFile?.delete()
         grants[entry.request::class]?.takeIf { isDone }?.let { return it(entry) }
         refusals[entry.request::class]?.takeIf { !isDone }?.let { return it(entry) }
         answer(entry, responseOf(isDone, Portal.RESPONSE_CANCELLED))
     }
+
+    /** PortalActivity: the button the person chose for a question asked for Android itself ([Waiting.onAnswer]). */
+    fun onChosen(token: String, isAllowed: Boolean) {
+        waiting.remove(token)?.onAnswer?.invoke(isAllowed)
+    }
+
+    /**
+     * LinuxCameraAccess: may the Linux apps of [peer]'s container use the camera? [onAnswer] gets the button, or null
+     * when the question went without one. [appId] is the asking app's, when the portal knows it.
+     */
+    fun askCamera(peer: BridgePeer, appId: String, onAnswer: (Boolean?) -> Unit) =
+        waitFor(Waiting(peer, PortalRequest.CameraAccess(CAMERA_QUESTION_ID, appId), onAnswer = onAnswer))
 
     /** The Stop of a screen cast's notification. */
     fun stopCast(serial: Int) {
@@ -368,6 +393,7 @@ class LinuxPortal(private val app: WaylandApp) : BridgeHandler {
         const val COPY_BUFFER = 64 * 1024
         const val PDF_HEAD = 8
         const val MAX_PRINT_BYTES = 512L shl 20
+        const val CAMERA_QUESTION_ID = 0L // never sent: the answer goes to Waiting.onAnswer
 
         @Suppress("DEPRECATION")
         val WAKE_LEVELS = mapOf(true to PowerManager.SCREEN_BRIGHT_WAKE_LOCK, false to PowerManager.PARTIAL_WAKE_LOCK)
